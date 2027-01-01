@@ -8,7 +8,9 @@ const near = 600;
 const states = new WeakMap();
 
 export function attach(box, page) {
-  const state = { page, hold: 'end', paging: false, anchor: null };
+  // hold: 'end', a message to stay on, or null once the reader is steering. anchor: the line at the
+  // top of the screen and where it was, which is what "where the reader left it" means by then.
+  const state = { page, hold: 'end', paging: false, anchor: null, height: 0 };
   states.set(box, state);
 
   // The box too: a list opening under it, or a phone's keyboard, makes it shorter.
@@ -17,14 +19,20 @@ export function attach(box, page) {
   sizes.observe(box);
 
   box.addEventListener('scroll', () => {
-    if (state.paging) state.anchor = firstVisible(box);
+    // A page can arrive between the scrolling and this. Put back first: taking a new anchor now
+    // would take a line that has just been put in above, and the reader would be moved to it.
+    if (box.scrollHeight !== state.height) settle(box, state);
+    state.anchor = firstVisible(box);
     if (atEnd(box) && box.dataset.newer !== 'true') state.hold = 'end';
     edge(box, state);
   }, { passive: true });
 
-  // From here on the reader is steering.
   for (const gesture of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    box.addEventListener(gesture, () => { state.hold = null; }, { passive: true });
+    box.addEventListener(gesture, () => {
+      if (state.hold === null) return;
+      state.hold = null;
+      state.anchor = firstVisible(box);
+    }, { passive: true });
   }
 }
 
@@ -38,13 +46,15 @@ export function show(box, message) {
 }
 
 function settle(box, state) {
-  if (state.paging && state.anchor && state.anchor.line.isConnected) {
-    box.scrollTop += state.anchor.line.getBoundingClientRect().top - state.anchor.top;
-  } else if (state.hold === 'end') {
+  state.height = box.scrollHeight;
+
+  if (state.hold === 'end') {
     box.scrollTop = box.scrollHeight;
   } else if (state.hold !== null) {
     const line = box.querySelector('[data-id="' + state.hold + '"]');
     if (line) line.scrollIntoView({ block: 'center' });
+  } else if (state.anchor && state.anchor.line.isConnected) {
+    box.scrollTop += state.anchor.line.getBoundingClientRect().top - state.anchor.top;
   }
 }
 
@@ -57,7 +67,6 @@ async function edge(box, state) {
   if (!wanted) return;
 
   state.paging = true;
-  state.anchor = firstVisible(box);
   const before = box.scrollHeight;
 
   try {
@@ -68,7 +77,6 @@ async function edge(box, state) {
     // The connection went away; whoever reconnects scrolls again.
   } finally {
     state.paging = false;
-    state.anchor = null;
   }
 
   // A page can be shorter than the screen. Only when this one brought something, or a page that
@@ -76,13 +84,17 @@ async function edge(box, state) {
   if (box.scrollHeight > before) edge(box, state);
 }
 
+// Lines are in order down the page, so this halves its way there: a long conversation holds
+// thousands of them, and this runs on every scroll.
 function firstVisible(box) {
   const top = box.getBoundingClientRect().top;
-  for (const line of box.querySelectorAll('[data-id]')) {
-    const at = line.getBoundingClientRect();
-    if (at.bottom > top) return { line, top: at.top };
+  const lines = box.querySelectorAll('[data-id]');
+  let low = 0, high = lines.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (lines[middle].getBoundingClientRect().bottom > top) high = middle; else low = middle + 1;
   }
-  return null;
+  return low < lines.length ? { line: lines[low], top: lines[low].getBoundingClientRect().top } : null;
 }
 
 function atEnd(box) {
