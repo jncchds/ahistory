@@ -23,10 +23,12 @@ and the archive stays fully usable while that work runs in the background. This 
 
 ## Status
 
-**0.2.0.** The archive, and two ways to stop it going stale. Fourteen importers, a media store, the
-per-person conversation and keyword search, as before — plus folders that are re-read whenever a
-scheduled export changes them, and a Telegram account the app reads directly, chat by chat, with
-what the platform deletes kept here and marked. Standalone builds for all three desktop platforms.
+**0.3.0.** The archive in a browser as well as on the desktop: a web head you run yourself, packaged
+for Docker. Photos, voice messages and files open from the conversation, and can stay in the export
+folder or on Telegram instead of being copied, if you choose that. As before: fourteen importers, the
+per-person conversation, keyword search, folders that are re-read when a scheduled export changes
+them, and a Telegram account the app reads directly. Standalone builds for all three desktop
+platforms.
 
 | Milestone | | |
 |---|---|---|
