@@ -1,0 +1,122 @@
+name: Docker
+
+# Publishes the web version to Docker Hub, as <DOCKERHUB_USERNAME>/ahistory, and keeps the page there
+# in step with the README.
+#
+# release.yml calls this once a release exists, so nothing is pushed that was not tested. Run it by
+# hand for a version released before this workflow, or to refresh the page.
+#
+# Secrets: DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN, a Docker Hub access token with read, write and
+# delete. Docker Hub asks for all three to change a description; pushing alone needs less.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'A released version, e.g. 0.3.0'
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  image:
+    name: docker image
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    steps:
+      - name: Check the secrets
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::Add the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to publish to Docker Hub."
+            exit 1
+          fi
+
+      # The README comes from the branch this runs on, and the code from the release's tag: an older
+      # version can then be published without also bringing back an older page.
+      - uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          path: source
+
+      - name: Choose the tags
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # "latest" follows GitHub's own latest release, which is never a pre-release, so publishing an
+        # old version again does not move it back.
+        run: |
+          IMAGE="$DOCKERHUB_USERNAME/ahistory"
+          LATEST="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+
+          {
+            echo "tags<<END"
+            echo "$IMAGE:$VERSION"
+            if [ "$LATEST" = "v$VERSION" ]; then
+              echo "$IMAGE:latest"
+            fi
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Take the Docker Hub page out of the README
+        # What is between the docker-hub markers. An empty page means the markers were lost, and would
+        # wipe the one that is there.
+        run: |
+          awk '/<!-- docker-hub:end -->/ { on = 0 } on { print } /<!-- docker-hub:start -->/ { on = 1 }' \
+            README.md > docker-hub.md
+
+          if ! grep -q 'docker run' docker-hub.md; then
+            echo "::error::README.md has no docker-hub markers around its Docker section."
+            exit 1
+          fi
+
+          printf '\n%s\n' "What it can import, the desktop app and the source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            >> docker-hub.md
+
+      # .NET is cross-compiled; only the last few commands of the image run as arm64.
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: source
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: VERSION=${{ inputs.version }}
+          labels: |
+            org.opencontainers.image.title=ahistory
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # For Allm. A build secret: it is in no layer of the image (see the Dockerfile).
+          secrets: github_token=${{ github.token }}
+
+      # After the push, which is what creates the repository on Docker Hub the first time.
+      - name: Update the Docker Hub page
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/ahistory
+          # At most 100 bytes.
+          short-description: Your chat history from every platform, in one private archive you read in a browser.
+          readme-filepath: docker-hub.md
+          enable-url-completion: true

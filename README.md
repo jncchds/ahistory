@@ -1,11 +1,13 @@
 # ahistory
 
+<!-- docker-hub:start -->
 A local-first personal message archive.
 
 Import your chat takeouts, merge the same person across platforms, and read one continuous
 conversation per contact — years of it, searchable, in one place. Everything stays on your
 machine.
 
+<!-- docker-hub:end -->
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-lightgrey)
@@ -178,10 +180,39 @@ The Telegram connector has **not met a real account yet**. `ahistory sync-check 
 reads the same messages from an export and from the account and reports every place the two
 disagree, which is the one check a fixture cannot be — see [D22](docs/decisions.md).
 
+<!-- docker-hub:start -->
 ## On a home server
 
 The same archive in a browser, for a machine that stays on: every page the desktop app has, laid out
 for a phone as well. It runs in Docker and always asks for a password.
+
+```bash
+mkdir -p imports
+docker run -d --name ahistory --restart unless-stopped \
+  -p 8095:8080 \
+  -e AHISTORY_Web__Password='a long password of your own' \
+  -v ahistory-data:/data \
+  -v ahistory-config:/config \
+  -v "$PWD/imports:/imports:ro" \
+  jncchds/ahistory
+```
+
+Then open `http://<server>:8095`. The image is for x64 and ARM64. `latest` is the newest release; a
+version such as `jncchds/ahistory:0.3.0` stays what it is.
+
+- **Exports go in `imports/`** on the server, unpacked, one folder each. The Import page lists what is
+  there. There is no uploading through the browser.
+- **The archive is the `/data` volume**: the `.db` and its media. Back that up. Settings, the
+  Telegram session and logs are in `/config`.
+- **It speaks plain HTTP.** Outside a network you trust, put it behind a proxy that does HTTPS, set
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, and publish the port to that proxy only.
+- **Do not open one save from two machines at once** through a network share. SQLite cannot keep that
+  safe.
+- **To keep the password out of the command**, put it in a file, mount that, and set
+  `AHISTORY_Web__PasswordFile` to its path instead.
+
+<!-- docker-hub:end -->
+To build the image yourself, with Docker Compose and the password in a file:
 
 ```bash
 printf '%s' 'a long password of your own' > web-password.txt
@@ -189,16 +220,7 @@ mkdir -p imports
 GITHUB_TOKEN=<token with read:packages> docker compose up -d --build
 ```
 
-Then open `http://<server>:8095`. The token is only used while building, to fetch a package.
-
-- **Exports go in `imports/`** on the server, unpacked, one folder each. The Import page lists what is
-  there. There is no uploading through the browser.
-- **The archive is the `data` volume**: the `.db` and its media. Back that up. Settings, the
-  Telegram session and logs are in `config`.
-- **It speaks plain HTTP.** Outside a network you trust, put it behind a proxy that does HTTPS, set
-  `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, and publish the port to that proxy only.
-- **Do not open one save from two machines at once** through a network share. SQLite cannot keep that
-  safe.
+The token is only used while building, to fetch a package.
 
 To run it without Docker:
 
@@ -361,6 +383,11 @@ Pass `--verbose` to either the app or the CLI for debug-level detail.
 Pushing a `release/x.y.z` branch builds standalone packages for Windows, Linux and macOS,
 publishes a GitHub release named after the version, and tags it `vx.y.z`. A version with a suffix
 — `0.2.0-beta.1` — is marked a pre-release automatically. Pushing to `main` never releases.
+
+The web version then goes to Docker Hub as `jncchds/ahistory`, and the page there is filled from the
+parts of this file between the `docker-hub` comments. It needs two repository secrets:
+`DOCKERHUB_USERNAME`, and `DOCKERHUB_TOKEN`, an access token with read, write and delete. The Docker
+workflow can also be run by hand for a version that is already released.
 
 The tag is what answers "what shipped as 0.1.0", because a branch keeps moving. Nothing is
 packaged until the tests pass on all three platforms, so a release that exists was green.

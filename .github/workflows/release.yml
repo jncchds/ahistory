@@ -3,7 +3,7 @@ name: Release
 # Building a release/x.y.z branch produces standalone builds for every platform.
 #
 # Pushing release/0.1.0 tests on all three platforms, packages every RID, and publishes a
-# GitHub release tagged v0.1.0 with the builds attached.
+# GitHub release tagged v0.1.0 with the builds attached. The web version then goes to Docker Hub.
 #
 # Release branches only. Nothing here runs on main — main is for CI.
 #
@@ -195,3 +195,13 @@ jobs:
 
             Run `Archive.Desktop` for the app, or `Archive.Cli` for the command line.
             Your archive is a `.db` file plus a media folder beside it; nothing leaves your machine.
+
+  # Last, and separate: if Docker Hub is down or its token has run out, the release is out anyway and
+  # the Docker workflow can be run by hand for the same version.
+  docker:
+    name: docker
+    needs: [version, release]
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
