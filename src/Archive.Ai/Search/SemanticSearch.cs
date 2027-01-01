@@ -1,4 +1,3 @@
-using Archive.Ai.Llm;
 
 namespace Archive.Ai.Search;
 
@@ -30,7 +29,7 @@ public sealed record SemanticAvailability(bool IsAvailable, string? Model, doubl
 /// is user-typed rather than archive text, but it is still words about their life sent somewhere.
 /// </para>
 /// </remarks>
-public sealed class SemanticSearch(EmbeddingStore store, AiClient client, AiState state, ILlmProviderFactory factory)
+public sealed class SemanticSearch(EmbeddingStore store, AiClient client, AiState state)
 {
     /// <summary>Coverage past which meaning is switched on by default.</summary>
     private const double RecommendedCoverage = 0.5;
@@ -50,8 +49,6 @@ public sealed class SemanticSearch(EmbeddingStore store, AiClient client, AiStat
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-
     private readonly Lock _gate = new();
 
     /// <summary>
@@ -67,7 +64,7 @@ public sealed class SemanticSearch(EmbeddingStore store, AiClient client, AiStat
     {
         var settings = _state.Current;
 
-        if (!AiConsent.CoversExtraction(settings, _factory))
+        if (!AiConsent.CoversExtraction(settings))
         {
             return SemanticAvailability.None;
         }

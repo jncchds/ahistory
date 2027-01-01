@@ -1,3 +1,4 @@
+using Allm;
 using Archive.Ai.Llm;
 
 namespace Archive.Ai.Extraction;
@@ -52,10 +53,10 @@ internal static class ToolConversation
         AiSubject subject,
         CancellationToken cancellationToken)
     {
-        var conversation = new List<LlmChatMessage>
+        var conversation = new List<LlmMessage>
         {
-            LlmChatMessage.System(system),
-            LlmChatMessage.User(material),
+            LlmMessage.System(system),
+            LlmMessage.User(material),
         };
 
         var calledAnything = false;
@@ -68,13 +69,13 @@ internal static class ToolConversation
         {
             var completion = await client.ChatAsync(
                 settings,
-                new LlmChatRequest
+                new LlmRequest
                 {
                     Model = model,
                     Messages = conversation,
                     Tools = tools,
                     ToolChoice = LlmToolChoice.Auto,
-                    Temperature = settings.Temperature,
+                    Temperature = (float?)settings.Temperature,
                     MaxTokens = settings.MaxTokens,
                 },
                 purpose,
@@ -92,7 +93,7 @@ internal static class ToolConversation
             }
 
             calledAnything = true;
-            conversation.Add(LlmChatMessage.Assistant(completion.Content, completion.ToolCalls));
+            conversation.Add(completion.ToAssistantMessage());
 
             var refused = 0;
 
@@ -105,7 +106,7 @@ internal static class ToolConversation
                     refused++;
                 }
 
-                conversation.Add(LlmChatMessage.ToolResult(call.Id, reply.Message));
+                conversation.Add(LlmMessage.ToolResult(call.Id, call.Name, reply.Message));
             }
 
             if (refused == 0 || finished())
@@ -113,7 +114,7 @@ internal static class ToolConversation
                 break;
             }
 
-            conversation.Add(LlmChatMessage.User(
+            conversation.Add(LlmMessage.User(
                 "Some of those calls were refused, with the reason after each. Send corrected "
                 + "calls for those, and nothing for the ones that were accepted."));
         }

@@ -11,6 +11,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Allm comes from GitHub Packages, which asks for a login even to read. The run's own token is
+# enough, and is never written anywhere: NuGet takes it from the environment (decisions.md D38).
+permissions:
+  contents: read
+  packages: read
+
+env:
+  NuGetPackageSourceCredentials_allm: Username=${{ github.actor }};Password=${{ github.token }}
+
 jobs:
   test:
     name: ${{ matrix.os }}

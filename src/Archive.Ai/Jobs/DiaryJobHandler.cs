@@ -1,24 +1,21 @@
 using System.Globalization;
 using Archive.Ai.Diary;
-using Archive.Ai.Llm;
 
 namespace Archive.Ai.Jobs;
 
 /// <summary>Writes one month of one person's diary (A5).</summary>
 /// <remarks>The subject is <c>person|yyyy-MM</c>: one job per window, which is spec §8's unit.</remarks>
-public sealed class DiaryJobHandler(DiaryRunner runner, AiState state, ILlmProviderFactory factory) : IAiJobHandler
+public sealed class DiaryJobHandler(DiaryRunner runner, AiState state) : IAiJobHandler
 {
     private readonly DiaryRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-
     public AiJobKind Kind => AiJobKind.Diary;
 
     public bool UsesModel => true;
 
-    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current, _factory);
+    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {
@@ -38,19 +35,17 @@ public sealed class DiaryJobHandler(DiaryRunner runner, AiState state, ILlmProvi
 
 /// <summary>Writes a year summary from its months, or a person's profile from their years (A5).</summary>
 /// <remarks>The subject is <c>person|yyyy</c> for a year, and the bare person id for a profile.</remarks>
-public sealed class RollupJobHandler(DiaryRunner runner, AiState state, ILlmProviderFactory factory) : IAiJobHandler
+public sealed class RollupJobHandler(DiaryRunner runner, AiState state) : IAiJobHandler
 {
     private readonly DiaryRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-
     public AiJobKind Kind => AiJobKind.Rollup;
 
     public bool UsesModel => true;
 
-    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current, _factory);
+    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {

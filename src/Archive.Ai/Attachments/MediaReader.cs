@@ -1,3 +1,4 @@
+using Allm;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -158,13 +159,13 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
 
         var completion = await _client.ChatAsync(
             settings,
-            new LlmChatRequest
+            new LlmRequest
             {
                 Model = model,
                 Messages =
                 [
-                    LlmChatMessage.System(PromptCatalog.TextOf(PromptCatalog.OcrImage)),
-                    LlmChatMessage.UserWithImages("The image:", [new LlmImage(item.Mime ?? ImageMime(item.Extension), bytes)]),
+                    LlmMessage.System(PromptCatalog.TextOf(PromptCatalog.OcrImage)),
+                    LlmMessage.User("The image:", LlmImage.FromBytes(bytes, item.Mime ?? ImageMime(item.Extension))),
                 ],
                 Temperature = 0,
                 MaxTokens = settings.MaxTokens,
@@ -173,7 +174,7 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
             AiSubject.Media(hash),
             cancellationToken).ConfigureAwait(false);
 
-        var text = (completion.Content ?? string.Empty).Trim();
+        var text = completion.Text.Trim();
 
         // "NONE" is the answer the prompt asks for when there is nothing — as is an empty reply,
         // which some models give instead.

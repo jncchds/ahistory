@@ -1,4 +1,5 @@
 using System.Net;
+using Allm;
 using Archive.Ai.Llm;
 
 namespace Archive.Ai.Tests;
@@ -23,10 +24,10 @@ public sealed class AiClientTests
         DisclaimerAcknowledgedVersion = AiSettings.CurrentDisclaimerVersion,
     };
 
-    private static LlmChatRequest Ask() => new()
+    private static LlmRequest Ask() => new()
     {
         Model = "test-model",
-        Messages = [LlmChatMessage.User("what did they say about Berlin?")],
+        Messages = [LlmMessage.User("what did they say about Berlin?")],
     };
 
     [Fact]
@@ -51,7 +52,7 @@ public sealed class AiClientTests
         var endpoint = new FakeEndpoint().Answers("nope", HttpStatusCode.BadRequest);
         var client = new AiClient(new LlmProviderFactory(endpoint), save.Interactions);
 
-        await Assert.ThrowsAsync<LlmProviderException>(() =>
+        await Assert.ThrowsAsync<AiCallException>(() =>
             client.ChatAsync(Settings(), Ask(), AiPurpose.Extract));
 
         Assert.Equal(1, save.Count("SELECT count(*) FROM ai_interaction WHERE failed = 1;"));
@@ -120,7 +121,7 @@ public sealed class AiClientTests
 
         await client.ChatAsync(Settings(), Ask(), AiPurpose.Extract);
         await client.ChatAsync(Settings(), Ask(), AiPurpose.Extract);
-        await Assert.ThrowsAsync<LlmProviderException>(() =>
+        await Assert.ThrowsAsync<AiCallException>(() =>
             client.ChatAsync(Settings(), Ask(), AiPurpose.Diary));
 
         var totals = save.Interactions.Totals();

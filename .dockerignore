@@ -1,0 +1,11 @@
+# Everything is left out but what the build reads, so nobody's archive, export or password can end
+# up in an image by lying in the wrong folder.
+*
+!global.json
+!nuget.config
+!Directory.Build.props
+!src
+**/bin
+**/obj
+**/*.db
+**/*.db-*

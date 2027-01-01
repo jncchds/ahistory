@@ -200,6 +200,29 @@ public sealed class AiJobs(Database database)
     }
 
     /// <summary>
+    /// Puts a job back as though it had never been tried.
+    /// </summary>
+    /// <remarks>
+    /// For a provider that is refusing everybody for a while. The job did nothing wrong, and three
+    /// refusals in a second must not use up the attempts it has for something that is about it.
+    /// </remarks>
+    public void Return(long id)
+    {
+        using var connection = _database.Open();
+        using var command = connection.CreateCommand();
+
+        command.CommandText = """
+            UPDATE ai_job
+            SET state = 'pending', attempts = max(0, attempts - 1), lease_utc = NULL, updated_utc = $now
+            WHERE id = $id;
+            """;
+
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$now", Now());
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
     /// Puts jobs whose lease has expired back in the queue.
     /// </summary>
     /// <remarks>

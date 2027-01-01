@@ -3,7 +3,6 @@ using System.Globalization;
 using Archive.Ai;
 using Archive.Ai.Diary;
 using Archive.Ai.Jobs;
-using Archive.Ai.Llm;
 using Archive.Ai.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -55,7 +54,6 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
     private readonly AiJobs _jobs;
     private readonly AiRunner _runner;
     private readonly AiWork _work;
-    private readonly ILlmProviderFactory _factory;
     private readonly AiBudget? _budget;
     private readonly DiaryStore? _diary;
     private readonly EmbeddingStore? _embeddings;
@@ -79,7 +77,6 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
         AiJobs jobs,
         AiRunner runner,
         AiWork work,
-        ILlmProviderFactory factory,
         ILogger<AiStatsViewModel>? logger = null,
         AiBudget? budget = null,
         DiaryStore? diary = null,
@@ -99,7 +96,6 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _work = work ?? throw new ArgumentNullException(nameof(work));
-        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
         _state.Changed += OnStateChanged;
         _runner.Progressed += OnProgressed;
@@ -271,6 +267,14 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
             BudgetLine = null;
         }
 
+        // Held for the same reason a budget is, by the other side.
+        if (_runner.HeldUntilUtc is { } until)
+        {
+            IsOverBudget = true;
+            BudgetLine = "The provider says its limit for this key is reached. Model work tries again after "
+                + $"{until.ToLocalTime():HH:mm}, by itself.";
+        }
+
         BuiltLine = await Task.Run(() => Built(settings)).ConfigureAwait(true);
 
         // Asked where it can be answered, without having to know to press anything. Work already
@@ -278,7 +282,7 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
         // and this page is where the yes is given.
         if (!NeedsConfirmation && !_declined)
         {
-            if (settings.IsUsable && !AiConsent.CoversExtraction(settings, _factory))
+            if (settings.IsUsable && !AiConsent.CoversExtraction(settings))
             {
                 var pending = await Task.Run(_work.PendingExtraction).ConfigureAwait(true);
 
@@ -312,12 +316,12 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
         var settings = _state.Current;
         var pending = await Task.Run(_work.PendingExtraction).ConfigureAwait(true);
 
-        if (pending > 0 && settings.IsUsable && !AiConsent.CoversExtraction(settings, _factory))
+        if (pending > 0 && settings.IsUsable && !AiConsent.CoversExtraction(settings))
         {
             ConfirmationText = Describe(settings, pending);
             NeedsConfirmation = true;
         }
-        else if (AiConsent.CoversExtraction(settings, _factory))
+        else if (AiConsent.CoversExtraction(settings))
         {
             await Task.Run(_work.PlanAll).ConfigureAwait(true);
         }
@@ -332,7 +336,7 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
     private Task Confirm() => RunAsync(async () =>
     {
         var settings = _state.Current.Clone();
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, _factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         _state.Update(settings);
 
@@ -397,9 +401,9 @@ public sealed partial class AiStatsViewModel : ViewModelBase, IDisposable
             ? $"roughly {Number(measured.TotalTokens / measured.Calls * sessions)} tokens, going by the first {Number(measured.Calls)} calls"
             : "token use is unknown until the first few dozen are done";
 
-        var destination = AiConsent.IsLocal(settings, _factory)
+        var destination = AiConsent.IsLocal(settings)
             ? "Everything stays on this machine."
-            : $"Their text will be sent to {new Uri(AiConsent.Destination(settings, _factory)).Host}.";
+            : $"Their text will be sent to {new Uri(AiConsent.Destination(settings)).Host}.";
 
         // Everything else the same yes covers, named, because each of these also sends something.
         var also = new List<string>();

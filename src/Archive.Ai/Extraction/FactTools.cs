@@ -1,3 +1,4 @@
+using Allm;
 using Archive.Ai.Llm;
 
 namespace Archive.Ai.Extraction;
@@ -48,7 +49,7 @@ public static class FactTools
     /// <summary>Everything the model may do, in the order it should think about them.</summary>
     public static IReadOnlyList<LlmToolDefinition> All { get; } =
     [
-        new(
+        LlmToolDefinition.Create(
             RecordFact,
             "Record something you learned about a person, or about the relationship between two "
             + "people. Only what was actually said — not what they discussed.",
@@ -81,7 +82,7 @@ public static class FactTools
                 "required": ["subject_person", "predicate", "object", "claim", "confidence", "message_ids"]
               }
               """),
-        new(
+        LlmToolDefinition.Create(
             CorroborateFact,
             "Say that a fact you were shown as already known is supported by something in this "
             + "conversation.",
@@ -95,7 +96,7 @@ public static class FactTools
                 "required": ["fact_id", "message_ids"]
               }
               """),
-        new(
+        LlmToolDefinition.Create(
             ContradictFact,
             "Say that something in this conversation disagrees with a fact you were shown. "
             + "Disagreement is recorded, not resolved.",
@@ -110,7 +111,7 @@ public static class FactTools
                 "required": ["fact_id", "message_ids"]
               }
               """),
-        new(
+        LlmToolDefinition.Create(
             SupersedeFact,
             "Replace a fact you were shown with a new value, because it has changed. Use this "
             + "rather than recording a second, contradictory fact — 'works at Acme' from 2019 is "
@@ -130,7 +131,7 @@ public static class FactTools
                 "required": ["fact_id", "object", "claim", "confidence", "message_ids"]
               }
               """),
-        new(
+        LlmToolDefinition.Create(
             NothingToRecord,
             "This conversation contains nothing worth recording. This is a correct and common "
             + "outcome — most conversations are arrangements, and recording them is worse than "

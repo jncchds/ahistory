@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Text.Json;
+using Allm;
 using Archive.Ai.Llm;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -11,9 +11,9 @@ namespace Archive.Ai;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The provider knows how to talk to an endpoint; this knows what a call cost, what it was for,
-/// and what to write down when it fails. Keeping those apart means the statistics cannot be
-/// bypassed by a caller that reaches for a provider directly — there is nothing else to reach for.
+/// Allm knows how to talk to an endpoint; this knows what a call was for, and what to write down
+/// about it. Keeping those apart means the statistics cannot be bypassed by a caller that reaches
+/// for a provider directly — there is nothing else to reach for.
 /// </para>
 /// <para>
 /// Recording happens after the call, never around it: <see cref="AiInteractions.Record"/> opens
@@ -21,9 +21,9 @@ namespace Archive.Ai;
 /// </para>
 /// </remarks>
 public sealed class AiClient(
-    ILlmProviderFactory factory, AiInteractions interactions, ILogger<AiClient>? logger = null)
+    LlmProviderFactory factory, AiInteractions interactions, ILogger<AiClient>? logger = null)
 {
-    private readonly ILlmProviderFactory _factory =
+    private readonly LlmProviderFactory _factory =
         factory ?? throw new ArgumentNullException(nameof(factory));
 
     private readonly AiInteractions _interactions =
@@ -31,9 +31,9 @@ public sealed class AiClient(
 
     private readonly ILogger _log = logger ?? NullLogger<AiClient>.Instance;
 
-    public async Task<LlmCompletion> ChatAsync(
+    public Task<LlmResponse> ChatAsync(
         AiSettings settings,
-        LlmChatRequest request,
+        LlmRequest request,
         AiPurpose purpose,
         AiSubject subject = default,
         CancellationToken cancellationToken = default)
@@ -41,23 +41,9 @@ public sealed class AiClient(
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(request);
 
-        var provider = _factory.Create(settings);
-        var started = Stopwatch.GetTimestamp();
-
-        try
-        {
-            var completion = await provider.ChatAsync(request, cancellationToken).ConfigureAwait(false);
-
-            Record(settings, provider, purpose, subject, started, completion: completion, request: request);
-
-            return completion;
-        }
-        catch (LlmProviderException ex)
-        {
-            Record(settings, provider, purpose, subject, started, failure: ex, request: request);
-
-            throw;
-        }
+        return CallAsync(settings, () => _factory
+            .Create(settings, new Recorder(this, settings, purpose, subject))
+            .CompleteAsync(request, cancellationToken));
     }
 
     public async Task<IReadOnlyList<float[]>> EmbedAsync(
@@ -69,24 +55,22 @@ public sealed class AiClient(
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(texts);
 
-        var provider = _factory.Create(settings);
-        var started = Stopwatch.GetTimestamp();
-        var model = settings.EmbeddingModel.Trim();
+        var answer = await CallAsync(settings, () => _factory
+            .Create(settings, new Recorder(this, settings, AiPurpose.Embed, subject))
+            .EmbedAsync(
+                new EmbeddingRequest
+                {
+                    Inputs = texts,
+                    Model = settings.EmbeddingModel.Trim(),
 
-        try
-        {
-            var vectors = await provider.EmbedAsync(model, texts, cancellationToken).ConfigureAwait(false);
+                    // The vectors already in people's saves were made from the bare text. With a
+                    // prefix the same words land somewhere else, and search would quietly compare
+                    // two different spaces.
+                    ApplyTaskPrefix = false,
+                },
+                cancellationToken)).ConfigureAwait(false);
 
-            Record(settings, provider, AiPurpose.Embed, subject, started, model: model);
-
-            return vectors;
-        }
-        catch (LlmProviderException ex)
-        {
-            Record(settings, provider, AiPurpose.Embed, subject, started, failure: ex, model: model);
-
-            throw;
-        }
+        return answer.Vectors;
     }
 
     /// <summary>Speech to text with the configured transcription model.</summary>
@@ -100,28 +84,22 @@ public sealed class AiClient(
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(audio);
 
-        var provider = _factory.Create(settings);
-        var started = Stopwatch.GetTimestamp();
-        var model = settings.TranscriptionModel.Trim();
+        var answer = await CallAsync(settings, () => _factory
+            .Create(settings, new Recorder(this, settings, AiPurpose.Transcribe, subject), forSpeech: true)
+            .TranscribeAsync(
+                new TranscriptionRequest
+                {
+                    Audio = audio,
+                    FileName = fileName,
+                    Model = settings.TranscriptionModel.Trim(),
+                },
+                cancellationToken)).ConfigureAwait(false);
 
-        try
-        {
-            var text = await provider.TranscribeAsync(model, audio, fileName, cancellationToken).ConfigureAwait(false);
-
-            Record(settings, provider, AiPurpose.Transcribe, subject, started, model: model);
-
-            return text;
-        }
-        catch (LlmProviderException ex)
-        {
-            Record(settings, provider, AiPurpose.Transcribe, subject, started, failure: ex, model: model);
-
-            throw;
-        }
+        return answer.Text;
     }
 
     /// <summary>
-    /// The catalogue behind the Load models button.
+    /// The catalogue behind the Load models button, by name.
     /// </summary>
     /// <remarks>
     /// Failure returns an empty list rather than throwing: this is a convenience on a settings
@@ -133,91 +111,99 @@ public sealed class AiClient(
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var provider = _factory.Create(settings);
-        var started = Stopwatch.GetTimestamp();
-
         try
         {
-            var models = await provider.ListModelsAsync(cancellationToken).ConfigureAwait(false);
+            var models = await _factory
+                .Create(settings, new Recorder(this, settings, AiPurpose.ListModels, default))
+                .ListModelsAsync(cancellationToken).ConfigureAwait(false);
 
-            Record(settings, provider, AiPurpose.ListModels, default, started, model: string.Empty);
-
-            return models;
+            return [.. models.OrderBy(model => model.Id, StringComparer.OrdinalIgnoreCase)];
         }
-        catch (LlmProviderException ex)
+        catch (LlmException)
         {
-            Record(settings, provider, AiPurpose.ListModels, default, started, failure: ex, model: string.Empty);
-
-            throw;
+            return [];
         }
     }
 
-    private void Record(
-        AiSettings settings,
-        ILlmProvider provider,
-        AiPurpose purpose,
-        AiSubject subject,
-        long started,
-        LlmCompletion? completion = null,
-        LlmProviderException? failure = null,
-        LlmChatRequest? request = null,
-        string? model = null)
+    private static async Task<T> CallAsync<T>(AiSettings settings, Func<Task<T>> call)
     {
-        var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-
         try
         {
-            _interactions.Record(new AiInteraction
+            return await call().ConfigureAwait(false);
+        }
+        catch (LlmException ex)
+        {
+            throw AiCallException.From(ex, settings);
+        }
+    }
+
+    /// <summary>Writes one call down, with what this app knows about it that Allm does not.</summary>
+    private sealed class Recorder(AiClient owner, AiSettings settings, AiPurpose purpose, AiSubject subject)
+        : ILlmCallRecorder
+    {
+        public ValueTask RecordAsync(LlmCallRecord record, CancellationToken cancellationToken = default)
+        {
+            // Pausing is not a failure, and a call nobody waited for cost nothing anyone can count.
+            if (record.Status == LlmCallStatus.Cancelled)
             {
-                Purpose = purpose,
-                Provider = provider.Kind,
-                // Scheme, host and path only. Some gateways carry a key in the query string, and
-                // a statistics table that quietly stored one would be worse than no statistics.
-                Endpoint = provider.BaseUrl.GetLeftPart(UriPartial.Path),
-                Model = model ?? request?.Model ?? settings.MainModel,
-                SubjectKind = subject.Kind,
-                SubjectId = subject.Id,
-                DurationMs = elapsed,
-                PromptTokens = completion?.PromptTokens,
-                CompletionTokens = completion?.CompletionTokens,
-                TotalTokens = completion?.TotalTokens,
-                ToolCallCount = completion?.ToolCalls.Count ?? 0,
-                FinishReason = completion?.FinishReason,
-                HttpStatus = failure?.HttpStatus,
-                Failed = failure is not null,
-                FailureKind = failure is null ? null : KindOf(failure),
-                // What the endpoint was actually sent and actually said, when the provider has it;
-                // the request as modelled here otherwise.
-                RequestJson = settings.RecordPromptBodies && request is not null
-                    ? completion?.WireRequest ?? failure?.RequestPayload ?? JsonSerializer.Serialize(request)
-                    : null,
-                ResponseJson = settings.RecordPromptBodies
-                    ? failure?.ErrorPayload ?? completion?.WireResponse
-                    : null,
-            });
-        }
-        catch (Exception ex)
-        {
-            // Statistics are not worth failing a run over. A call that succeeded and then could
-            // not be written down is still a call that succeeded.
-            _log.LogWarning(ex, "An AI interaction could not be recorded.");
-        }
-    }
+                return ValueTask.CompletedTask;
+            }
 
-    /// <summary>
-    /// The kind of a failure, in the handful of words the statistics page groups by.
-    /// </summary>
-    /// <remarks>
-    /// Deliberately not the message. A provider's error text can quote the request that caused it,
-    /// which would put correspondence into a table that is meant to be safe to look at (P6).
-    /// </remarks>
-    private static string KindOf(LlmProviderException failure) => failure switch
-    {
-        { HttpStatus: { } status } => $"http_{status}",
-        { InnerException: HttpRequestException } => "unreachable",
-        { InnerException: OperationCanceledException } => "timeout",
-        _ => "bad_response",
-    };
+            try
+            {
+                owner._interactions.Record(new AiInteraction
+                {
+                    Purpose = purpose,
+                    Provider = settings.Provider,
+                    Endpoint = LlmProviderFactory.BaseUrl(settings).ToString(),
+                    Model = record.RequestedModel ?? settings.MainModel,
+                    SubjectKind = subject.Kind,
+                    SubjectId = subject.Id,
+                    Attempt = Math.Max(1, record.Attempts),
+                    DurationMs = (long)record.Duration.TotalMilliseconds,
+                    PromptTokens = record.Usage?.InputTokens,
+                    CompletionTokens = record.Usage?.OutputTokens,
+                    TotalTokens = record.Usage?.Total,
+                    ToolCallCount = record.ToolCallCount,
+                    FinishReason = record.FinishReason is { } reason
+                        ? JsonNamingPolicy.SnakeCaseLower.ConvertName(reason.ToString())
+                        : null,
+                    HttpStatus = record.Status == LlmCallStatus.Failed ? record.HttpStatus : null,
+                    Failed = record.Status == LlmCallStatus.Failed,
+                    FailureKind = record.Status == LlmCallStatus.Failed ? KindOf(record) : null,
+
+                    // What the endpoint was actually sent and actually said. Allm fills these only
+                    // when the setting asks for it, and never with an image in them.
+                    RequestJson = record.WireRequest ?? record.RequestBody,
+                    ResponseJson = record.WireResponse ?? record.ResponseBody,
+                });
+            }
+            catch (Exception ex)
+            {
+                // Statistics are not worth failing a run over. A call that succeeded and then could
+                // not be written down is still a call that succeeded.
+                owner._log.LogWarning(ex, "An AI interaction could not be recorded.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        /// <summary>
+        /// The kind of a failure, in the handful of words the statistics page groups by.
+        /// </summary>
+        /// <remarks>
+        /// Deliberately not the message. A provider's error text can quote the request that caused
+        /// it, which would put correspondence into a table that is meant to be safe to look at (P6).
+        /// </remarks>
+        private static string KindOf(LlmCallRecord record) => record switch
+        {
+            { HttpStatus: >= 400 and var status } => $"http_{status}",
+            { ErrorKind: LlmErrorKind.Unreachable } => "unreachable",
+            { ErrorKind: LlmErrorKind.Timeout } => "timeout",
+            { ErrorKind: LlmErrorKind.NotSupported } => "not_supported",
+            _ => "bad_response",
+        };
+    }
 }
 
 /// <summary>What a call was about, for the statistics row.</summary>

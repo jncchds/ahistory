@@ -1,4 +1,3 @@
-using Archive.Ai.Llm;
 using Archive.Ai.Merging;
 
 namespace Archive.Ai.Jobs;
@@ -8,20 +7,18 @@ namespace Archive.Ai.Jobs;
 /// A model call, so it waits for the same agreement extraction does: what it sends is claims read
 /// out of the person's messages, and those are theirs as much as the messages were.
 /// </remarks>
-public sealed class AdjudicateJobHandler(FactMerger merger, AiState state, ILlmProviderFactory factory)
+public sealed class AdjudicateJobHandler(FactMerger merger, AiState state)
     : IAiJobHandler
 {
     private readonly FactMerger _merger = merger ?? throw new ArgumentNullException(nameof(merger));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-
     public AiJobKind Kind => AiJobKind.Adjudicate;
 
     public bool UsesModel => true;
 
-    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current, _factory);
+    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {

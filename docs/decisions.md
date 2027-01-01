@@ -1184,3 +1184,70 @@ a prompt change already takes. Under the old hash it would land on the old extra
 collide with the survivors' fact ids. A run that declined to write something the user had already
 ruled on also looks short, and gets read once more for nothing, which costs one call. The user's
 ruling still wins.
+
+## D37 — A second head, in a browser, for a machine that stays on
+
+D1 chose Avalonia over Blazor, D2 dropped Docker, and D7 left playing media to the system. All three
+stand for the desktop app, which has not gone anywhere. This adds a way to read the same archive
+from a phone or another computer: `Archive.Web`, a Blazor Server app meant to run in a container on
+a home server.
+
+**One set of view models, two sets of views.** What a page shows and does moved out of `Archive.Ui`
+into `Archive.Presentation`, which knows no toolkit. `Archive.Ui` keeps the Avalonia half and
+`Archive.Web` has the Razor half. A page that exists in both is one class with one set of tests, so
+the two cannot drift apart in what they do, only in how they look.
+
+**The server does the work, so some pages belong to the server.** An import or a connected account
+carries on when the browser is closed, and two tabs looking at it are looking at the same one: those
+view models are one per server. Everything else is one per tab.
+
+**Always a password.** It refuses to start without one, rather than letting the first visitor choose
+it: behind it is somebody's whole correspondence, and on a network the first visitor is whoever gets
+there first. One password and no accounts, because a save is one person's archive (D13). Attempts
+are limited, and the cookie is not sent along by other sites.
+
+**What does not leave the server.** An address holds a hash instead of a platform id, and a search
+term never appears in one, since addresses end up in histories and proxy logs (P6). API keys and
+account secrets are said to be set, never sent. Imports come from one folder on the server and
+nothing outside it can be listed: a browser is not a folder dialog for a whole disk. There is no
+upload, because an export is a folder of many gigabytes and the server usually already has it.
+
+**Media plays in the page**, which D7 could not offer: the browser is the player.
+
+**Costs accepted:** a page is a live connection, so it needs the server reachable, and two views of
+each page have to be kept up. One save must not be opened by the desktop app and the server at once
+over a network share: SQLite's write-ahead log needs both on one machine.
+
+**Revisit if:** more than one person needs to sign in, which D13 would have to answer first.
+
+## D38 — Model calls go through Allm
+
+`Archive.Ai` carried its own HTTP client, copied from a sibling app, and every fix to it had to be
+made once per app. The siblings moved to a shared package, [Allm](https://github.com/jncchds/ALLM),
+and now so does this. `LlmProviderFactory` turns the settings into an Allm client and nothing else.
+**No provider code belongs in this repository**: what is missing is added to Allm and released.
+
+**It is a package, never a copy.** It comes from GitHub Packages, which wants a login even for
+reading, so building needs a token with `read:packages`. The workflows use the run's own. Neither the
+package nor a token is ever committed.
+
+**What was kept the same on purpose**, because saves and settings already depend on it:
+
+- The address shown and agreed to is still worked out here, in the same form. Another form would
+  make every agreement already given look like one for somewhere else.
+- Embeddings are of the bare text. Allm adds a task prefix for models that want one; the vectors
+  already stored have none, and a search across both compares two different spaces.
+- Google AI Studio is still spoken to through its OpenAI-shaped address, for the same reason.
+- Token counts are what the endpoint reported, never Allm's estimate, which the daily budget would
+  add up as if it had been counted.
+
+**What changed.** Ollama is spoken to in its own API, which reports more than its OpenAI-shaped one.
+A spent quota or a rate limit that outlasts the retries now holds model work for a while, and the
+page says so; before, a queue could fail from end to end in the time it took to ask.
+
+**An error is translated before it is thrown.** Allm's exception carries the provider's sentence,
+which can quote the request, and an exception ends up in a log (P6). `AiCallException` keeps that
+sentence in a property for the page to show and leaves it out of everything a log prints.
+
+Allm brings the providers' own client libraries. They are managed code, so D32 still holds: the AI
+half adds nothing native. `No_storage_project_takes_an_ai_dependency` now names Allm too.

@@ -166,9 +166,44 @@ The Telegram connector has **not met a real account yet**. `ahistory sync-check 
 reads the same messages from an export and from the account and reports every place the two
 disagree, which is the one check a fixture cannot be — see [D22](docs/decisions.md).
 
+## On a home server
+
+The same archive in a browser, for a machine that stays on: every page the desktop app has, laid out
+for a phone as well. It runs in Docker and always asks for a password.
+
+```bash
+printf '%s' 'a long password of your own' > web-password.txt
+mkdir -p imports
+GITHUB_TOKEN=<token with read:packages> docker compose up -d --build
+```
+
+Then open `http://<server>:8095`. The token is only used while building, to fetch a package.
+
+- **Exports go in `imports/`** on the server, unpacked, one folder each. The Import page lists what is
+  there. There is no uploading through the browser.
+- **The archive is the `data` volume**: the `.db` and its media. Back that up. Settings, the
+  Telegram session and logs are in `config`.
+- **It speaks plain HTTP.** Outside a network you trust, put it behind a proxy that does HTTPS, set
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, and publish the port to that proxy only.
+- **Do not open one save from two machines at once** through a network share. SQLite cannot keep that
+  safe.
+
+To run it without Docker:
+
+```bash
+AHISTORY_Web__Password='a long password of your own' AHISTORY_Web__ImportRoot=~/exports \
+  dotnet run --project src/Archive.Web -- --save ~/archives/mine.db
+```
+
 ## Build and run
 
-Requires the .NET 10 SDK.
+Requires the .NET 10 SDK, and a GitHub token with `read:packages`: one package,
+[Allm](https://github.com/jncchds/ALLM), comes from GitHub Packages, which asks for a login even to
+read. With the GitHub CLI (`gh auth refresh -s read:packages` once):
+
+```bash
+export NuGetPackageSourceCredentials_allm="Username=token;Password=$(gh auth token)"
+```
 
 ```bash
 git clone https://github.com/jncchds/ahistory.git
@@ -229,12 +264,14 @@ src/
   Archive.Data      connections, pragmas, migrations, EF mapping, raw-SQL queries
   Archive.Media     content-addressed blob store
   Archive.Import    one reader per platform, normalizer, committer, export builders
-  Archive.Ai        optional: providers, settings, and the model calls made against them
+  Archive.Ai        optional: settings, prompts, and the model calls, made through Allm
   Archive.Sync      optional: watched folders, and accounts read from the platform itself
-  Archive.Logging   logging setup shared by both heads
+  Archive.Logging   logging setup shared by the heads
   Archive.Cli       headless init/import — how the importers are proven without a UI
-  Archive.Ui        Avalonia views and view models
+  Archive.Presentation  what every page shows and does, for both heads
+  Archive.Ui        Avalonia views
   Archive.Desktop   the thin desktop head
+  Archive.Web       the browser head, for a home server
 ```
 
 **No chat data is committed here.** Export shapes are built in code by `Archive.Import.Synthetic`
@@ -252,6 +289,9 @@ Settings resolve from `appsettings.json` beside the executable, then a per-user 
 then environment variables prefixed `AHISTORY_` with `__` for nesting — for example
 `AHISTORY_Archive__DatabasePath`. Invalid configuration throws at startup rather than surfacing
 later as a broken window.
+
+The web version also reads `AHISTORY_Web__Password` or `AHISTORY_Web__PasswordFile` (one is
+required, ten characters or more) and `AHISTORY_Web__ImportRoot`, the one folder imports come from.
 
 AI settings live apart from all of that, in `ahistory/ai.json` beside the logs — one configuration
 per machine, shared by every save, and overridable with `AHISTORY_Ai__*`. They are deliberately not

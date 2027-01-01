@@ -40,8 +40,7 @@ public sealed class AiPageTests : IDisposable
             new AiCoverage(save.Database),
             jobs,
             runner,
-            new AiWork(save.Database, jobs, segmenter, runner),
-            new LlmProviderFactory());
+            new AiWork(save.Database, jobs, segmenter, runner));
     }
 
     private static AiClient Client(TempSave save, params string[] answers) =>
@@ -321,8 +320,7 @@ public sealed class AiPageTests : IDisposable
             new AiCoverage(save.Database),
             jobs,
             runner,
-            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner),
-            new LlmProviderFactory());
+            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner));
 
         try
         {
@@ -373,8 +371,7 @@ public sealed class AiPageTests : IDisposable
             new AiCoverage(save.Database),
             jobs,
             runner,
-            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner),
-            new LlmProviderFactory());
+            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner));
 
         await page.RefreshAsync();
 
@@ -405,8 +402,7 @@ public sealed class AiPageTests : IDisposable
             new AiCoverage(save.Database),
             jobs,
             runner,
-            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner),
-            new LlmProviderFactory());
+            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner));
 
         try
         {
@@ -445,8 +441,7 @@ public sealed class AiPageTests : IDisposable
             new AiCoverage(save.Database),
             jobs,
             runner,
-            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner),
-            new LlmProviderFactory());
+            new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner));
 
         try
         {

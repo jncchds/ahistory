@@ -1,44 +1,84 @@
 using System.Net;
 using System.Text.Json;
+using Allm;
 using Archive.Ai.Llm;
+using LlmProviderKind = Archive.Ai.LlmProviderKind;
 
 namespace Archive.Ai.Tests;
 
 /// <summary>
-/// What goes on the wire, and what comes back off it.
+/// What this app's settings turn into, and what it makes of an answer.
 /// </summary>
+/// <remarks>
+/// How each provider is spoken to is Allm's to test. What is checked here is the part Allm cannot
+/// know: which address, which key, which shape, and what may not change under saves that exist.
+/// </remarks>
 public sealed class ProviderTests
 {
-    private static AiSettings Settings(string endpoint = "http://localhost:1234/v1") => new()
+    private const string OneWord = """
+        {"choices":[{"message":{"content":"ready"},"finish_reason":"stop"}],"system_fingerprint":"fp_7",
+         "usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}
+        """;
+
+    private static AiSettings Settings(
+        string endpoint = "http://localhost:1234/v1", LlmProviderKind provider = LlmProviderKind.OpenAiCompatible) => new()
     {
         Enabled = true,
+        Provider = provider,
         Endpoint = endpoint,
         MainModel = "test-model",
+        EmbeddingModel = "nomic-embed-text",
+        TranscriptionModel = "whisper",
         MaxRetries = 0,
         RetryBaseDelayMs = 1,
     };
 
-    private static LlmChatRequest Ask(params LlmChatMessage[] messages) => new()
+    private static LlmRequest Ask(params LlmMessage[] messages) => new()
     {
         Model = "test-model",
-        Messages = messages,
+        Messages = messages.Length > 0 ? messages : [LlmMessage.User("hello")],
     };
 
-    private const string OneWord = """
-        {"choices":[{"message":{"content":"ready"},"finish_reason":"stop"}],
-         "usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}
-        """;
+    private static AiClient Client(TempSave save, HttpMessageHandler endpoint) =>
+        new(new LlmProviderFactory(endpoint), save.Interactions);
+
+    [Theory]
+    [InlineData(LlmProviderKind.OpenAiCompatible, "http://localhost:1234/v1/")]
+    [InlineData(LlmProviderKind.Ollama, "http://localhost:11434/v1/")]
+    [InlineData(LlmProviderKind.OpenAi, "https://api.openai.com/v1/")]
+    [InlineData(LlmProviderKind.GoogleAiStudio, "https://generativelanguage.googleapis.com/v1beta/openai/")]
+    public void A_blank_endpoint_means_the_familys_own(LlmProviderKind provider, string address) =>
+        // Agreements to send text are recorded against these strings: changing one asks again.
+        Assert.Equal(address, LlmProviderFactory.BaseUrl(Settings("  ", provider)).ToString());
 
     [Fact]
     public async Task A_configured_endpoint_wins_over_the_family_default()
     {
+        using var save = new TempSave();
         var endpoint = new FakeEndpoint().Answers(OneWord);
-        var provider = new OpenAiProvider(Settings("http://192.168.0.9:1234/v1/"), endpoint);
 
-        await provider.ChatAsync(Ask(LlmChatMessage.User("hello")));
+        await Client(save, endpoint).ChatAsync(
+            Settings("http://192.168.0.9:1234/v1/", LlmProviderKind.OpenAi), Ask(), AiPurpose.Test);
 
-        Assert.Equal(
-            "http://192.168.0.9:1234/v1/chat/completions", endpoint.Requests[0].Uri.ToString());
+        Assert.Equal("http://192.168.0.9:1234/v1/chat/completions", endpoint.Requests[0].Uri.ToString());
+    }
+
+    /// <summary>Saved Ollama addresses end in /v1, and still have to reach Ollama's own API.</summary>
+    [Fact]
+    public async Task Ollama_is_spoken_to_in_its_own_language()
+    {
+        using var save = new TempSave();
+        var endpoint = new FakeEndpoint().Answers("""
+            {"model":"test-model","message":{"role":"assistant","content":"ready"},"done":true,"done_reason":"stop","prompt_eval_count":7,"eval_count":1}
+            """);
+
+        var answer = await Client(save, endpoint).ChatAsync(
+            Settings("http://box:11434/v1", LlmProviderKind.Ollama), Ask(), AiPurpose.Test);
+
+        Assert.Equal("http://box:11434/api/chat", endpoint.Requests[0].Uri.ToString());
+        Assert.Equal("ready", answer.Text);
+        Assert.Equal(8, save.Count("SELECT total_tokens FROM ai_interaction;"));
+        Assert.Equal("http://box:11434/v1/", save.Text("SELECT endpoint FROM ai_interaction;"));
     }
 
     /// <summary>
@@ -48,168 +88,113 @@ public sealed class ProviderTests
     /// Some local servers reject <c>Authorization: Bearer</c> with nothing after it, which would
     /// make "leave the key empty for a local model" advice that does not work.
     /// </remarks>
-    [Fact]
-    public async Task A_blank_key_sends_no_authorization_header()
+    [Theory]
+    [InlineData("  ", null)]
+    [InlineData("  sk-abc  ", "Bearer sk-abc")]
+    public async Task A_key_is_sent_only_when_there_is_one(string key, string? header)
     {
-        var endpoint = new FakeEndpoint().Answers(OneWord);
-
-        await new OpenAiCompatibleProvider(Settings(), endpoint)
-            .ChatAsync(Ask(LlmChatMessage.User("hello")));
-
-        Assert.Null(endpoint.Requests[0].Authorization);
-    }
-
-    [Fact]
-    public async Task A_key_is_sent_as_a_bearer_token()
-    {
+        using var save = new TempSave();
         var endpoint = new FakeEndpoint().Answers(OneWord);
         var settings = Settings();
-        settings.ApiKey = "  sk-abc  ";
+        settings.ApiKey = key;
 
-        await new OpenAiCompatibleProvider(settings, endpoint)
-            .ChatAsync(Ask(LlmChatMessage.User("hello")));
+        await Client(save, endpoint).ChatAsync(settings, Ask(), AiPurpose.Test);
 
-        Assert.Equal("Bearer sk-abc", endpoint.Requests[0].Authorization);
+        Assert.Equal(header, endpoint.Requests[0].Authorization);
     }
 
+    /// <summary>What a run records as the version of the model that wrote its facts (§6.6).</summary>
     [Fact]
-    public async Task Usage_and_finish_reason_come_back_from_a_completion()
+    public async Task The_version_the_endpoint_reports_comes_back()
     {
-        var endpoint = new FakeEndpoint().Answers(OneWord);
+        using var save = new TempSave();
 
-        var completion = await new OpenAiCompatibleProvider(Settings(), endpoint)
-            .ChatAsync(Ask(LlmChatMessage.User("hello")));
+        var answer = await Client(save, new FakeEndpoint().Answers(OneWord)).ChatAsync(Settings(), Ask(), AiPurpose.Test);
 
-        Assert.Equal("ready", completion.Content);
-        Assert.Equal("stop", completion.FinishReason);
-        Assert.Equal(8, completion.TotalTokens);
-        Assert.Empty(completion.ToolCalls);
+        Assert.Equal("fp_7", answer.SystemFingerprint);
     }
 
     /// <summary>
-    /// Tools reach the wire as the provider expects them, schema and all.
+    /// Texts are embedded as they are, in the order given.
     /// </summary>
     /// <remarks>
-    /// The schema is written as JSON in the source and has to arrive as JSON, not as a string
-    /// containing JSON — a provider handed the latter reports no usable tools and answers in
-    /// prose, which is indistinguishable from a model that cannot call tools at all.
+    /// This model is one Allm would add a task prefix for. The vectors already in saves have none,
+    /// and mixing the two breaks search without an error anywhere.
     /// </remarks>
     [Fact]
-    public async Task A_tool_definition_is_sent_as_a_function_with_a_parsed_schema()
+    public async Task Embeddings_are_of_the_bare_text_and_come_back_in_order()
     {
-        var endpoint = new FakeEndpoint().Answers(OneWord);
-
-        var request = Ask(LlmChatMessage.User("go")) with
-        {
-            Tools = [new LlmToolDefinition(
-                "record_fact",
-                "Record something learned.",
-                """{"type":"object","properties":{"claim":{"type":"string"}}}""")],
-            ToolChoice = LlmToolChoice.Required,
-        };
-
-        await new OpenAiCompatibleProvider(Settings(), endpoint).ChatAsync(request);
-
-        using var sent = JsonDocument.Parse(endpoint.Requests[0].Body);
-        var tool = sent.RootElement.GetProperty("tools")[0];
-
-        Assert.Equal("function", tool.GetProperty("type").GetString());
-        Assert.Equal("record_fact", tool.GetProperty("function").GetProperty("name").GetString());
-        Assert.Equal(
-            JsonValueKind.Object,
-            tool.GetProperty("function").GetProperty("parameters").ValueKind);
-        Assert.Equal("required", sent.RootElement.GetProperty("tool_choice").GetString());
-    }
-
-    [Fact]
-    public async Task Tool_calls_are_read_off_a_completion()
-    {
-        var endpoint = new FakeEndpoint().Answers("""
-            {"choices":[{"message":{"content":null,"tool_calls":[
-                {"id":"call_1","type":"function",
-                 "function":{"name":"record_fact","arguments":"{\"claim\":\"moved to Berlin\"}"}}]},
-              "finish_reason":"tool_calls"}]}
-            """);
-
-        var completion = await new OpenAiCompatibleProvider(Settings(), endpoint)
-            .ChatAsync(Ask(LlmChatMessage.User("go")));
-
-        var call = Assert.Single(completion.ToolCalls);
-
-        Assert.Equal("call_1", call.Id);
-        Assert.Equal("record_fact", call.Name);
-        Assert.Contains("Berlin", call.ArgumentsJson, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// A tool result carries the id of the call it answers.
-    /// </summary>
-    /// <remarks>
-    /// Without it the provider rejects the whole conversation, which surfaces as a 400 on the
-    /// second round of every extraction rather than as anything to do with tools.
-    /// </remarks>
-    [Fact]
-    public async Task A_tool_result_is_sent_with_the_call_id_it_answers()
-    {
-        var endpoint = new FakeEndpoint().Answers(OneWord);
-
-        await new OpenAiCompatibleProvider(Settings(), endpoint).ChatAsync(Ask(
-            LlmChatMessage.User("go"),
-            LlmChatMessage.Assistant(null, [new LlmToolCall("call_1", "record_fact", "{}")]),
-            LlmChatMessage.ToolResult("call_1", "recorded")));
-
-        using var sent = JsonDocument.Parse(endpoint.Requests[0].Body);
-        var messages = sent.RootElement.GetProperty("messages");
-
-        Assert.Equal("assistant", messages[1].GetProperty("role").GetString());
-        Assert.Equal("call_1", messages[1].GetProperty("tool_calls")[0].GetProperty("id").GetString());
-        Assert.Equal("tool", messages[2].GetProperty("role").GetString());
-        Assert.Equal("call_1", messages[2].GetProperty("tool_call_id").GetString());
-    }
-
-    [Fact]
-    public async Task Embeddings_come_back_in_the_order_the_provider_indexed_them()
-    {
+        using var save = new TempSave();
         var endpoint = new FakeEndpoint().Answers("""
             {"data":[{"index":1,"embedding":[0.5,0.5]},{"index":0,"embedding":[0.1,0.2]}]}
             """);
 
-        var vectors = await new OpenAiCompatibleProvider(Settings(), endpoint)
-            .EmbedAsync("embed-model", ["first", "second"]);
+        var vectors = await Client(save, endpoint).EmbedAsync(Settings(), ["first", "second"]);
 
-        Assert.Equal(2, vectors.Count);
-        Assert.Equal(0.1f, vectors[0][0]);
-        Assert.Equal(0.5f, vectors[1][0]);
+        Assert.Equal([0.1f, 0.5f], vectors.Select(v => v[0]));
+
+        using var sent = JsonDocument.Parse(endpoint.Requests[0].Body);
+        Assert.Equal(["first", "second"], sent.RootElement.GetProperty("input").EnumerateArray().Select(t => t.GetString()));
+    }
+
+    [Theory]
+    [InlineData(LlmProviderKind.OpenAiCompatible)]
+    [InlineData(LlmProviderKind.Ollama)]
+    public async Task Speech_goes_to_the_transcriptions_address_whatever_the_family(LlmProviderKind provider)
+    {
+        using var save = new TempSave();
+        var endpoint = new FakeEndpoint().Answers("""{"text":"see you thursday"}""");
+
+        var text = await Client(save, endpoint).TranscribeAsync(Settings("http://box/v1", provider), [1, 2], "message.ogg");
+
+        Assert.Equal("see you thursday", text);
+        Assert.Equal("http://box/v1/audio/transcriptions", endpoint.Requests[0].Uri.ToString());
+        Assert.Contains("message.ogg", endpoint.Requests[0].Body, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task A_transient_failure_is_retried_and_a_client_error_is_not()
     {
-        var flaky = new FakeEndpoint()
-            .Answers("busy", HttpStatusCode.TooManyRequests)
-            .Answers(OneWord);
-
+        using var save = new TempSave();
+        var flaky = new FakeEndpoint().Answers("busy", HttpStatusCode.TooManyRequests).Answers(OneWord);
         var settings = Settings();
         settings.MaxRetries = 2;
 
-        await new OpenAiCompatibleProvider(settings, flaky).ChatAsync(Ask(LlmChatMessage.User("hi")));
+        await Client(save, flaky).ChatAsync(settings, Ask(), AiPurpose.Test);
 
         Assert.Equal(2, flaky.Requests.Count);
+        Assert.Equal(2, save.Count("SELECT attempt FROM ai_interaction;"));
 
         var refused = new FakeEndpoint()
             .Answers("""{"error":{"message":"no such model"}}""", HttpStatusCode.BadRequest);
 
-        var failure = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            new OpenAiCompatibleProvider(settings, refused).ChatAsync(Ask(LlmChatMessage.User("hi"))));
+        var failure = await Assert.ThrowsAsync<AiCallException>(
+            () => Client(save, refused).ChatAsync(settings, Ask(), AiPurpose.Test));
 
         Assert.Equal(400, failure.HttpStatus);
-        Assert.Contains("no such model", failure.ErrorPayload!, StringComparison.Ordinal);
+        Assert.Contains("no such model", failure.ProviderWords!, StringComparison.Ordinal);
         Assert.Single(refused.Requests);
     }
 
+    /// <summary>A provider's words can quote the request, and a log prints all of an exception (P6).</summary>
     [Fact]
-    public async Task Cancelling_is_not_retried()
+    public async Task What_a_provider_said_is_kept_out_of_anything_a_log_would_print()
     {
+        using var save = new TempSave();
+        var endpoint = new FakeEndpoint()
+            .Answers("""{"error":{"message":"cannot read: meet me in Zanzibar"}}""", HttpStatusCode.BadRequest);
+
+        var failure = await Assert.ThrowsAsync<AiCallException>(
+            () => Client(save, endpoint).ChatAsync(Settings(), Ask(), AiPurpose.Test));
+
+        Assert.Contains("Zanzibar", failure.ProviderWords!, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zanzibar", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cancelling_is_neither_retried_nor_recorded_as_a_failure()
+    {
+        using var save = new TempSave();
         var endpoint = new FakeEndpoint().Answers(OneWord);
         var settings = Settings();
         settings.MaxRetries = 5;
@@ -217,33 +202,54 @@ public sealed class ProviderTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new OpenAiCompatibleProvider(settings, endpoint)
-                .ChatAsync(Ask(LlmChatMessage.User("hi")), cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(save, endpoint)
+            .ChatAsync(settings, Ask(), AiPurpose.Test, cancellationToken: cancelled.Token));
 
         Assert.Empty(endpoint.Requests);
+        Assert.Equal(0, save.Count("SELECT count(*) FROM ai_interaction;"));
     }
 
-    [Fact]
-    public async Task An_endpoint_that_lists_no_models_is_not_an_error()
+    [Theory]
+    [InlineData("""{"object":"list"}""")]
+    [InlineData("""{"data":[{"id":"zeta"},{"id":"alpha"},{"nope":true}]}""", "alpha", "zeta")]
+    public async Task Models_are_listed_by_name_and_listing_none_is_not_an_error(string body, params string[] names)
     {
-        var endpoint = new FakeEndpoint().Answers("""{"object":"list"}""");
+        using var save = new TempSave();
 
-        var models = await new OpenAiCompatibleProvider(Settings(), endpoint).ListModelsAsync();
+        var models = await Client(save, new FakeEndpoint().Answers(body)).ListModelsAsync(Settings());
 
-        Assert.Empty(models);
+        Assert.Equal(names, models.Select(m => m.Id));
     }
 
+    /// <summary>
+    /// Recording keeps what went over the wire, tool schemas and all, and no picture.
+    /// </summary>
+    /// <remarks>
+    /// Debugging a prompt means seeing what the endpoint was sent. A photo in the statistics table
+    /// would be the largest and most private thing in it.
+    /// </remarks>
     [Fact]
-    public async Task Models_are_listed_by_id()
+    public async Task A_recorded_call_holds_the_real_request_without_its_pictures()
     {
-        var endpoint = new FakeEndpoint().Answers("""
-            {"data":[{"id":"zeta"},{"id":"alpha"},{"nope":true}]}
-            """);
+        using var save = new TempSave();
+        var settings = Settings();
+        settings.RecordPromptBodies = true;
+        byte[] photo = [0xFF, 0xD8, 0xFF, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-        var models = await new OpenAiCompatibleProvider(Settings(), endpoint).ListModelsAsync();
+        await Client(save, new FakeEndpoint().Answers(OneWord)).ChatAsync(
+            settings,
+            Ask(LlmMessage.User("The image:", LlmImage.FromBytes(photo))) with
+            {
+                Tools = [LlmToolDefinition.Create("record_fact", "Record it.", """{"type":"object","properties":{"claim":{"type":"string"}}}""")],
+            },
+            AiPurpose.Ocr);
 
-        Assert.Equal(["alpha", "zeta"], models.Select(m => m.Id));
+        var request = save.Text("SELECT request_json FROM ai_interaction;")!;
+
+        Assert.Contains("\"claim\"", request, StringComparison.Ordinal);
+        Assert.Contains("The image:", request, StringComparison.Ordinal);
+        Assert.DoesNotContain(Convert.ToBase64String(photo), request, StringComparison.Ordinal);
+        Assert.Contains("fp_7", save.Text("SELECT response_json FROM ai_interaction;")!, StringComparison.Ordinal);
     }
 
     /// <summary>Never answers: a stand-in for a model still being read in from disk.</summary>
@@ -269,13 +275,15 @@ public sealed class ProviderTests
     [Fact]
     public async Task A_timeout_says_the_model_may_still_be_loading()
     {
+        using var save = new TempSave();
         var settings = Settings();
         settings.TimeoutMs = 50;
 
-        var failure = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            new OpenAiCompatibleProvider(settings, new Silent()).ChatAsync(Ask(LlmChatMessage.User("hi"))));
+        var failure = await Assert.ThrowsAsync<AiCallException>(
+            () => Client(save, new Silent()).ChatAsync(settings, Ask(), AiPurpose.Test));
 
         Assert.Contains("loading", failure.Message, StringComparison.Ordinal);
         Assert.Contains("Wait for an answer", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("timeout", save.Text("SELECT failure_kind FROM ai_interaction;"));
     }
 }

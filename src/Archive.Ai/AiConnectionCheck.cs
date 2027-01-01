@@ -1,3 +1,4 @@
+using Allm;
 using Archive.Ai.Llm;
 
 namespace Archive.Ai;
@@ -37,10 +38,10 @@ public sealed class AiConnectionCheck(AiClient client)
     /// than one that had to fill something in — and some endpoints accept a tools array, ignore
     /// it, and answer in prose, which is the case this is here to catch.
     /// </remarks>
-    private static readonly LlmToolDefinition Ping = new(
-        Name: "report_ready",
-        Description: "Report that you are ready to work. Call this instead of answering in prose.",
-        ParametersJsonSchema: """
+    private static readonly LlmToolDefinition Ping = LlmToolDefinition.Create(
+        name: "report_ready",
+        description: "Report that you are ready to work. Call this instead of answering in prose.",
+        parametersSchemaJson: """
             {
               "type": "object",
               "properties": {
@@ -83,16 +84,16 @@ public sealed class AiConnectionCheck(AiClient client)
             // to check an endpoint that was working perfectly.
             _ = await _client.ChatAsync(
                 settings,
-                new LlmChatRequest
+                new LlmRequest
                 {
                     Model = model,
-                    Messages = [LlmChatMessage.User("Reply with the single word: ready.")],
+                    Messages = [LlmMessage.User("Reply with the single word: ready.")],
                     MaxTokens = ThinkingRoom,
                 },
                 AiPurpose.Test,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
-        catch (LlmProviderException ex)
+        catch (AiCallException ex)
         {
             return new AiCheckResult(false, false, Explain(ex));
         }
@@ -101,12 +102,12 @@ public sealed class AiConnectionCheck(AiClient client)
         {
             var probe = await _client.ChatAsync(
                 settings,
-                new LlmChatRequest
+                new LlmRequest
                 {
                     Model = model,
                     Messages =
                     [
-                        LlmChatMessage.User(
+                        LlmMessage.User(
                             "Call the report_ready tool. Do not answer in prose."),
                     ],
                     Tools = [Ping],
@@ -124,7 +125,7 @@ public sealed class AiConnectionCheck(AiClient client)
                     $"{model} answered, but did not call the tool it was asked to call. "
                     + "Extraction needs a model that supports tool calling.");
         }
-        catch (LlmProviderException ex)
+        catch (AiCallException ex)
         {
             // Reached, since the first call worked. Some providers reject the tools field
             // outright, which is the same answer for the user's purposes.
@@ -140,10 +141,10 @@ public sealed class AiConnectionCheck(AiClient client)
     /// Shown, never logged: an error body can quote the request that produced it, and a log is
     /// something people attach to bug reports (P6).
     /// </remarks>
-    private static string Explain(LlmProviderException failure) =>
-        string.IsNullOrWhiteSpace(failure.ErrorPayload)
+    private static string Explain(AiCallException failure) =>
+        string.IsNullOrWhiteSpace(failure.ProviderWords)
             ? failure.Message
-            : $"{failure.Message} {Trim(failure.ErrorPayload)}";
+            : $"{failure.Message} {Trim(failure.ProviderWords)}";
 
     private static string Trim(string payload) =>
         payload.Length <= 300 ? payload : payload[..300] + "…";

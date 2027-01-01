@@ -129,7 +129,7 @@ public sealed class SolutionLayoutTests
         // Substrings, matched case-insensitively against package ids.
         string[] forbidden =
         [
-            "whisper", "onnx", "llama", "openai", "anthropic", "semantickernel",
+            "allm", "whisper", "onnx", "llama", "openai", "anthropic", "semantickernel",
             "semantic.kernel", "tensorflow", "torch", "transformers", "ollama",
             "sqlite-vec", "sqlitevec", "embedding", "ml.net", "microsoft.ml",
         ];

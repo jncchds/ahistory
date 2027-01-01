@@ -1,6 +1,5 @@
 using Archive.Ai;
 using Archive.Ai.Jobs;
-using Archive.Ai.Llm;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -31,7 +30,6 @@ public static class AiStartup
         var state = services.GetRequiredService<AiState>();
         var work = services.GetRequiredService<AiWork>();
         var runner = services.GetRequiredService<AiRunner>();
-        var factory = services.GetRequiredService<ILlmProviderFactory>();
 
         // Wired whether or not AI is on right now, and each asks at the moment it runs: the user
         // can switch AI on halfway through a session, and what they imported before that should
@@ -58,7 +56,7 @@ public static class AiStartup
             // A settings change is one of the invalidations §11.1 lists — a new embedding model, a
             // vision model switched on — so what it made out of date is queued now, not at the next
             // restart. Off the UI thread: it is a pass over the archive.
-            if (AiConsent.CoversExtraction(state.Current, factory))
+            if (AiConsent.CoversExtraction(state.Current))
             {
                 _ = Task.Run(work.PlanAll);
             }
@@ -67,7 +65,7 @@ public static class AiStartup
         // Segmentation needs nobody's permission. Everything that sends text to a model does, so
         // it is queued on its own only for an endpoint the user has already said yes to
         // (ai-plan.md §11.2). Until then the activity page's Start button is where it begins.
-        runner.Replan = () => AiConsent.CoversExtraction(state.Current, factory) ? work.PlanAll() : 0;
+        runner.Replan = () => AiConsent.CoversExtraction(state.Current) ? work.PlanAll() : 0;
 
         if (!state.Current.Enabled)
         {

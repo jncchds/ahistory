@@ -1,0 +1,38 @@
+# ahistory in a browser, on a machine that stays on. See "On a home server" in the README.
+#
+# First:  printf '%s' 'a long password of your own' > web-password.txt
+#         mkdir -p imports
+# Then:   GITHUB_TOKEN=<token with read:packages> docker compose up -d --build
+services:
+  ahistory:
+    build:
+      context: .
+      secrets: [github_token]
+    image: ahistory-web
+    restart: unless-stopped
+    # Plain HTTP. On anything but a network you trust, put it behind a proxy that does HTTPS and
+    # publish it to that proxy only: "127.0.0.1:8095:8080".
+    ports:
+      - "${AHISTORY_PORT:-8095}:8080"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      AHISTORY_Web__PasswordFile: /run/secrets/web_password
+      # Behind an HTTPS proxy, so the sign-in cookie is marked as HTTPS-only.
+      # ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+    volumes:
+      - data:/data
+      - config:/config
+      - ./imports:/imports:ro
+    secrets: [web_password]
+    # A model running on the same machine is http://host.docker.internal:11434 from in here.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+volumes:
+  data:
+  config:
+
+secrets:
+  web_password:
+    file: ./web-password.txt
+  github_token:
+    environment: GITHUB_TOKEN

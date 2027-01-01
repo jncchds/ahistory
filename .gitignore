@@ -18,3 +18,7 @@ Hangouts.json
 messages*.html
 *.qhf
 *.ahf
+
+# The password compose.yaml hands to the web head, and the exports it reads.
+web-password.txt
+/imports/

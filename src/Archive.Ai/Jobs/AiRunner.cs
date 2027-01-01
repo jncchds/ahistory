@@ -76,6 +76,7 @@ public sealed class AiRunner : IDisposable
     private readonly AiBudget? _budget;
     private readonly SemaphoreSlim _wake = new(0);
 
+    private DateTime _heldUntilUtc = DateTime.MinValue;
     private CancellationTokenSource? _stopping;
     private Task _loop = Task.CompletedTask;
 
@@ -128,6 +129,15 @@ public sealed class AiRunner : IDisposable
 
     /// <summary>True while the daily token budget is holding model work.</summary>
     public bool IsOverBudget => _budget?.IsReached(_state.Current) ?? false;
+
+    /// <summary>
+    /// Until when the provider has asked to be left alone, or null when it has not.
+    /// </summary>
+    /// <remarks>
+    /// A spent quota refuses every call at once. Without waiting, a queue of thousands would fail
+    /// from end to end in the time it takes to ask.
+    /// </remarks>
+    public DateTime? HeldUntilUtc => _heldUntilUtc > DateTime.UtcNow ? _heldUntilUtc : null;
 
     /// <summary>Begins draining, if it is not already.</summary>
     public void Start()
@@ -272,10 +282,10 @@ public sealed class AiRunner : IDisposable
     /// </remarks>
     private AiJobKind[] Withheld()
     {
-        var overBudget = IsOverBudget;
+        var held = IsOverBudget || HeldUntilUtc is not null;
 
         return [.. _handlers.Values
-            .Where(handler => !handler.IsAllowed || (overBudget && handler.UsesModel))
+            .Where(handler => !handler.IsAllowed || (held && handler.UsesModel))
             .Select(handler => handler.Kind)];
     }
 
@@ -349,6 +359,15 @@ public sealed class AiRunner : IDisposable
             // Paused. The lease expires and the next run takes it again; nothing is marked failed,
             // because stopping is not failing.
             throw;
+        }
+        catch (AiCallException ex) when (ex.HoldFor is { } wait)
+        {
+            _jobs.Return(job.Id);
+            _heldUntilUtc = DateTime.UtcNow + wait;
+
+            _log.LogWarning(
+                "The provider is refusing calls ({Kind}); model work waits {Minutes} minute(s).",
+                ex.Kind, Math.Ceiling(wait.TotalMinutes));
         }
         catch (Exception ex)
         {

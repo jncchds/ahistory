@@ -31,7 +31,7 @@ public sealed class MediaReaderTests : IDisposable
             DisclaimerAcknowledgedVersion = AiSettings.CurrentDisclaimerVersion,
         };
 
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, new LlmProviderFactory(endpoint));
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         return settings;
     }

@@ -7,8 +7,6 @@ namespace Archive.Ai.Tests;
 /// </summary>
 public sealed class AiConsentTests
 {
-    private static readonly LlmProviderFactory Factory = new();
-
     private static AiSettings Usable(string endpoint) => new()
     {
         Enabled = true,
@@ -20,16 +18,16 @@ public sealed class AiConsentTests
     [Fact]
     public void Nothing_is_covered_until_the_user_has_said_yes()
     {
-        Assert.False(AiConsent.CoversExtraction(Usable("http://localhost:1234/v1"), Factory));
+        Assert.False(AiConsent.CoversExtraction(Usable("http://localhost:1234/v1")));
     }
 
     [Fact]
     public void A_yes_covers_the_endpoint_it_was_given_for()
     {
         var settings = Usable("http://localhost:1234/v1");
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, Factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
-        Assert.True(AiConsent.CoversExtraction(settings, Factory));
+        Assert.True(AiConsent.CoversExtraction(settings));
     }
 
     /// <summary>
@@ -44,21 +42,21 @@ public sealed class AiConsentTests
     public void Changing_the_endpoint_makes_a_yes_stale()
     {
         var settings = Usable("http://localhost:1234/v1");
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, Factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         settings.Endpoint = "https://api.example.com/v1";
 
-        Assert.False(AiConsent.CoversExtraction(settings, Factory));
+        Assert.False(AiConsent.CoversExtraction(settings));
     }
 
     [Fact]
     public void A_yes_means_nothing_while_ai_is_switched_off()
     {
         var settings = Usable("http://localhost:1234/v1");
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, Factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
         settings.Enabled = false;
 
-        Assert.False(AiConsent.CoversExtraction(settings, Factory));
+        Assert.False(AiConsent.CoversExtraction(settings));
     }
 
     /// <summary>
@@ -68,11 +66,11 @@ public sealed class AiConsentTests
     public void The_same_endpoint_written_two_ways_is_the_same_endpoint()
     {
         var settings = Usable("http://localhost:1234/v1");
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, Factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         settings.Endpoint = "http://localhost:1234/v1/";
 
-        Assert.True(AiConsent.CoversExtraction(settings, Factory));
+        Assert.True(AiConsent.CoversExtraction(settings));
     }
 
     /// <summary>
@@ -81,10 +79,10 @@ public sealed class AiConsentTests
     [Fact]
     public void Only_loopback_is_local()
     {
-        Assert.True(AiConsent.IsLocal(Usable("http://localhost:1234/v1"), Factory));
-        Assert.True(AiConsent.IsLocal(Usable("http://127.0.0.1:1234/v1"), Factory));
-        Assert.False(AiConsent.IsLocal(Usable("http://192.168.2.33:1234/v1"), Factory));
-        Assert.False(AiConsent.IsLocal(Usable("https://api.openai.com/v1"), Factory));
+        Assert.True(AiConsent.IsLocal(Usable("http://localhost:1234/v1")));
+        Assert.True(AiConsent.IsLocal(Usable("http://127.0.0.1:1234/v1")));
+        Assert.False(AiConsent.IsLocal(Usable("http://192.168.2.33:1234/v1")));
+        Assert.False(AiConsent.IsLocal(Usable("https://api.openai.com/v1")));
     }
 
     /// <summary>A shell variable cannot give consent any more than it can switch AI on.</summary>

@@ -22,12 +22,11 @@ namespace Archive.Ai;
 public static class AiConsent
 {
     /// <summary>Where extraction would send text, with the family's default filled in.</summary>
-    public static string Destination(AiSettings settings, ILlmProviderFactory factory)
+    public static string Destination(AiSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(factory);
 
-        return factory.Create(settings).BaseUrl.ToString();
+        return LlmProviderFactory.BaseUrl(settings).ToString();
     }
 
     /// <summary>True when the text never leaves this machine.</summary>
@@ -35,14 +34,14 @@ public static class AiConsent
     /// Loopback only. An address on the local network is still another machine, and the sentence
     /// shown for it says so — a LAN box is someone's box, and it is not always the user's.
     /// </remarks>
-    public static bool IsLocal(AiSettings settings, ILlmProviderFactory factory) =>
-        new Uri(Destination(settings, factory)).IsLoopback;
+    public static bool IsLocal(AiSettings settings) =>
+        new Uri(Destination(settings)).IsLoopback;
 
     /// <summary>True when extraction may be queued without asking.</summary>
-    public static bool CoversExtraction(AiSettings settings, ILlmProviderFactory factory) =>
+    public static bool CoversExtraction(AiSettings settings) =>
         settings.IsUsable
         && string.Equals(
             settings.ExtractionConfirmedFor,
-            Destination(settings, factory),
+            Destination(settings),
             StringComparison.OrdinalIgnoreCase);
 }

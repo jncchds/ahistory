@@ -168,6 +168,9 @@ machine with room for both.
 
 ## 3. Providers
 
+> Superseded: the providers described here were replaced by the Allm package (decisions.md D38). Kept as
+> the record of what was planned.
+
 Copied from `achat` (`OpenAiShapedProvider`, the four strategies, `LlmProviderFactory`,
 `LlmProviderException`) — already plain `HttpClient` + `System.Text.Json` with no SDK, and already
 carrying the retry policy worth keeping: transient means connection error, timeout, 408, 429, 5xx;

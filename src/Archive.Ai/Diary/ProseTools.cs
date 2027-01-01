@@ -1,3 +1,4 @@
+using Allm;
 using System.Text.Json;
 using Archive.Ai.Extraction;
 using Archive.Ai.Llm;
@@ -26,7 +27,7 @@ internal static class ProseTools
 
     public static IReadOnlyList<LlmToolDefinition> All { get; } =
     [
-        new(
+        LlmToolDefinition.Create(
             WriteSentence,
             "Add the next sentence, with the ids of the messages it rests on. Sentences are kept in "
             + "the order they are written.",
@@ -44,7 +45,7 @@ internal static class ProseTools
               "required": ["text", "message_ids"]
             }
             """),
-        new(
+        LlmToolDefinition.Create(
             NothingToWrite,
             "There is nothing here worth writing. A correct and common answer.",
             """

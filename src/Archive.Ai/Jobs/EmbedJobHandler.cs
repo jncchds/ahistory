@@ -1,4 +1,3 @@
-using Archive.Ai.Llm;
 using Archive.Ai.Search;
 
 namespace Archive.Ai.Jobs;
@@ -21,8 +20,7 @@ public sealed class EmbedJobHandler(
     EmbeddingStore store,
     SessionText text,
     AiClient client,
-    AiState state,
-    ILlmProviderFactory factory) : IAiJobHandler
+    AiState state) : IAiJobHandler
 {
     /// <summary>Sessions per call. Small enough for a local server, large enough to matter.</summary>
     private const int BatchSize = 16;
@@ -35,15 +33,13 @@ public sealed class EmbedJobHandler(
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-
     public AiJobKind Kind => AiJobKind.Embed;
 
     public bool UsesModel => true;
 
     public bool IsAllowed =>
         !string.IsNullOrWhiteSpace(_state.Current.EmbeddingModel)
-        && AiConsent.CoversExtraction(_state.Current, _factory);
+        && AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {

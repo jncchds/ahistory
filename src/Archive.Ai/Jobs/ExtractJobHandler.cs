@@ -1,5 +1,4 @@
 using Archive.Ai.Extraction;
-using Archive.Ai.Llm;
 
 namespace Archive.Ai.Jobs;
 
@@ -9,14 +8,12 @@ namespace Archive.Ai.Jobs;
 /// <see cref="AiJobOutcome.NeedsReview"/>: a session the model could not produce a usable call for
 /// is a visible failure rather than a gap in a coverage number that still reads 100%.
 /// </remarks>
-public sealed class ExtractJobHandler(ExtractRunner runner, AiState state, ILlmProviderFactory factory)
+public sealed class ExtractJobHandler(ExtractRunner runner, AiState state)
     : IAiJobHandler
 {
     private readonly ExtractRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
-
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public AiJobKind Kind => AiJobKind.Extract;
 
@@ -33,7 +30,7 @@ public sealed class ExtractJobHandler(ExtractRunner runner, AiState state, ILlmP
     /// a hosted API and restart — and the queue would have gone there. A queued job records that
     /// work exists; it is not permission to send anything anywhere.
     /// </remarks>
-    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current, _factory);
+    public bool IsAllowed => AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {
@@ -41,7 +38,7 @@ public sealed class ExtractJobHandler(ExtractRunner runner, AiState state, ILlmP
 
         var settings = _state.Current;
 
-        if (!AiConsent.CoversExtraction(settings, _factory))
+        if (!AiConsent.CoversExtraction(settings))
         {
             // Reachable only if consent went stale between the claim and this line. Not a failure:
             // the work is simply not to be done yet, and the job is left for later.

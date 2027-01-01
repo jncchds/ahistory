@@ -1,3 +1,4 @@
+using Allm;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -699,7 +700,7 @@ internal static class MergeTools
 
     public static IReadOnlyList<LlmToolDefinition> All { get; } =
     [
-        new(
+        LlmToolDefinition.Create(
             JudgePair,
             "Give your verdict on one numbered pair: same, changed, or different. Call it once per pair.",
             """

@@ -23,7 +23,7 @@ public static class AiServiceCollectionExtensions
 
         services.AddSingleton<AiSettingsStore>();
         services.AddSingleton<AiState>();
-        services.AddSingleton<ILlmProviderFactory>(_ => new LlmProviderFactory());
+        services.AddSingleton<LlmProviderFactory>(_ => new LlmProviderFactory());
         services.AddSingleton<AiInteractions>();
         services.AddSingleton<AiClient>();
         services.AddSingleton<AiConnectionCheck>();

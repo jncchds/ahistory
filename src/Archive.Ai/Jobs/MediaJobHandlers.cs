@@ -1,5 +1,4 @@
 using Archive.Ai.Attachments;
-using Archive.Ai.Llm;
 
 namespace Archive.Ai.Jobs;
 
@@ -8,13 +7,11 @@ namespace Archive.Ai.Jobs;
 /// Only with a vision model configured, and only for an endpoint agreed to: a screenshot is often
 /// someone's private conversation somewhere else, and sending it is sending that.
 /// </remarks>
-public sealed class OcrJobHandler(MediaReader reader, AiState state, ILlmProviderFactory factory) : IAiJobHandler
+public sealed class OcrJobHandler(MediaReader reader, AiState state) : IAiJobHandler
 {
     private readonly MediaReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
-
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public AiJobKind Kind => AiJobKind.Ocr;
 
@@ -22,7 +19,7 @@ public sealed class OcrJobHandler(MediaReader reader, AiState state, ILlmProvide
 
     public bool IsAllowed =>
         !string.IsNullOrWhiteSpace(_state.Current.VisionModel)
-        && AiConsent.CoversExtraction(_state.Current, _factory);
+        && AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {
@@ -35,13 +32,11 @@ public sealed class OcrJobHandler(MediaReader reader, AiState state, ILlmProvide
 }
 
 /// <summary>Transcribes one voice or video message (A7).</summary>
-public sealed class TranscribeJobHandler(MediaReader reader, AiState state, ILlmProviderFactory factory) : IAiJobHandler
+public sealed class TranscribeJobHandler(MediaReader reader, AiState state) : IAiJobHandler
 {
     private readonly MediaReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
 
     private readonly AiState _state = state ?? throw new ArgumentNullException(nameof(state));
-
-    private readonly ILlmProviderFactory _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public AiJobKind Kind => AiJobKind.Transcribe;
 
@@ -49,7 +44,7 @@ public sealed class TranscribeJobHandler(MediaReader reader, AiState state, ILlm
 
     public bool IsAllowed =>
         !string.IsNullOrWhiteSpace(_state.Current.TranscriptionModel)
-        && AiConsent.CoversExtraction(_state.Current, _factory);
+        && AiConsent.CoversExtraction(_state.Current);
 
     public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
     {

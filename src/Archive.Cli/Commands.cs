@@ -1405,7 +1405,7 @@ internal static class Commands
 
         var factory = new LlmProviderFactory();
 
-        if (!Agreed(state, factory, args))
+        if (!Agreed(state, args))
         {
             return 1;
         }
@@ -1417,7 +1417,7 @@ internal static class Commands
             client, new ExtractionWindows(database), new FactWriter(database),
             _loggerFactory.CreateLogger<ExtractRunner>());
 
-        using var runner = new AiRunner(jobs, state, [new ExtractJobHandler(extractor, state, factory)]);
+        using var runner = new AiRunner(jobs, state, [new ExtractJobHandler(extractor, state)]);
 
         var segmenter = new SessionSegmenter(database);
         var queued = new AiWork(database, jobs, segmenter, runner).PlanExtraction();
@@ -1458,14 +1458,14 @@ internal static class Commands
     /// point" — so without a yes for this endpoint nothing is sent, and <c>--consent</c> is how to
     /// give one.
     /// </remarks>
-    private static bool Agreed(AiState state, LlmProviderFactory factory, string[] args)
+    private static bool Agreed(AiState state, string[] args)
     {
-        if (AiConsent.CoversExtraction(state.Current, factory))
+        if (AiConsent.CoversExtraction(state.Current))
         {
             return true;
         }
 
-        var destination = AiConsent.Destination(state.Current, factory);
+        var destination = AiConsent.Destination(state.Current);
 
         if (!args.Contains("--consent"))
         {
@@ -1505,7 +1505,7 @@ internal static class Commands
 
         var factory = new LlmProviderFactory();
 
-        if (!Agreed(state, factory, args))
+        if (!Agreed(state, args))
         {
             return 1;
         }
@@ -1526,13 +1526,13 @@ internal static class Commands
             new SegmentJobHandler(segmenter),
             new ExtractJobHandler(
                 new ExtractRunner(client, windows, new FactWriter(database), _loggerFactory.CreateLogger<ExtractRunner>()),
-                state, factory),
-            new AdjudicateJobHandler(merger, state, factory),
-            new DiaryJobHandler(diary, state, factory),
-            new RollupJobHandler(diary, state, factory),
-            new EmbedJobHandler(embeddings, new SessionText(windows), client, state, factory),
-            new OcrJobHandler(media, state, factory),
-            new TranscribeJobHandler(media, state, factory),
+                state),
+            new AdjudicateJobHandler(merger, state),
+            new DiaryJobHandler(diary, state),
+            new RollupJobHandler(diary, state),
+            new EmbedJobHandler(embeddings, new SessionText(windows), client, state),
+            new OcrJobHandler(media, state),
+            new TranscribeJobHandler(media, state),
         ];
 
         using var runner = new AiRunner(jobs, state, handlers, budget: new AiBudget(interactions));

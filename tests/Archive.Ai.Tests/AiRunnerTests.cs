@@ -57,6 +57,56 @@ public sealed class AiRunnerTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A spent quota holds the queue instead of failing it from end to end.
+    /// </summary>
+    [Fact]
+    public async Task A_provider_that_refuses_everybody_costs_no_job_its_attempts()
+    {
+        using var save = new TempSave();
+
+        var jobs = new AiJobs(save.Database);
+        var endpoint = new FakeEndpoint().Answers(
+            """{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}""",
+            System.Net.HttpStatusCode.TooManyRequests);
+        var state = EnabledState();
+        var handler = new Calling(new AiClient(new Archive.Ai.Llm.LlmProviderFactory(endpoint), save.Interactions), state);
+        using var runner = new AiRunner(jobs, state, [handler]);
+
+        for (var i = 0; i < 20; i++)
+        {
+            jobs.Enqueue(AiJobKind.Extract, "session", $"s{i}", "h");
+        }
+
+        await runner.DrainAsync();
+
+        Assert.Equal(20, jobs.Counts().Pending);
+        Assert.Equal(0, jobs.Counts().Failed);
+        Assert.Equal(0, save.Count("SELECT max(attempts) FROM ai_job;"));
+        Assert.NotNull(runner.HeldUntilUtc);
+
+        // Held, so the next pass asks for nothing.
+        var asked = endpoint.Requests.Count;
+        Assert.Equal(0, await runner.DrainAsync());
+        Assert.Equal(asked, endpoint.Requests.Count);
+    }
+
+    private sealed class Calling(AiClient client, AiState state) : IAiJobHandler
+    {
+        public AiJobKind Kind => AiJobKind.Extract;
+
+        public bool UsesModel => true;
+
+        public async Task<AiJobOutcome> HandleAsync(AiJob job, CancellationToken cancellationToken)
+        {
+            await client.ChatAsync(
+                state.Current, Allm.LlmRequest.From(null, "hi") with { Model = "m" }, AiPurpose.Extract,
+                cancellationToken: cancellationToken);
+
+            return AiJobOutcome.Done;
+        }
+    }
+
     [Fact]
     public async Task Draining_runs_every_queued_job_once()
     {

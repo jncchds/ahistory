@@ -112,6 +112,8 @@ Warnings are errors. Fix them; do not suppress them without a comment saying why
 
 Perf tests are excluded from a normal run with `--filter Category!=Perf`.
 
+Restoring needs a GitHub token with `read:packages`, for Allm (README, "Build and run").
+
 The CLI is how storage and import work is demonstrated without a UI:
 
 ```
@@ -123,8 +125,18 @@ dotnet run --project src/Archive.Cli -- init <path-to-save.db>
 ## Conventions
 
 **Structure.** `Core` depends on nothing; everything depends on `Core`; the heads (`Cli`,
-`Desktop`) depend on everything. The two optional layers — `Archive.Ai` and `Archive.Sync` — are
-referenced by the UI and the heads and by nothing in storage. Enforced by `SolutionLayoutTests`.
+`Desktop`, `Web`) depend on everything. The two optional layers — `Archive.Ai` and `Archive.Sync` —
+are referenced by the UI and the heads and by nothing in storage. Enforced by `SolutionLayoutTests`.
+
+**Two heads, one set of view models** (decisions.md D37). What a page shows and does lives in
+`Archive.Presentation`, which references no UI toolkit; `Archive.Ui` draws it with Avalonia and
+`Archive.Web` with Blazor. A new page or a new command goes into the view model first and then into
+both heads. The web head never puts a name, a platform id or a search term in an address, and never
+sends a key to the browser.
+
+**No provider code here** (decisions.md D38). Every model call goes through `AiClient`, which uses
+the Allm package. Something Allm cannot do is added to Allm and released, not worked around. Allm
+comes from GitHub Packages: never commit the package, its source or a token.
 
 Shared build settings live in `Directory.Build.props` and are **not** repeated in any csproj —
 also enforced by a test.

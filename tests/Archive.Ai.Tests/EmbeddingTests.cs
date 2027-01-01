@@ -50,7 +50,7 @@ public sealed class EmbeddingTests : IDisposable
             DisclaimerAcknowledgedVersion = AiSettings.CurrentDisclaimerVersion,
         };
 
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, new LlmProviderFactory(endpoint));
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         var state = new AiState(new AiSettingsStore(_directory));
         state.Update(settings);
@@ -71,7 +71,7 @@ public sealed class EmbeddingTests : IDisposable
         var client = new AiClient(new LlmProviderFactory(endpoint), save.Interactions);
         var handler = new EmbedJobHandler(
             new EmbeddingStore(save.Database), new SessionText(new ExtractionWindows(save.Database)),
-            client, state, new LlmProviderFactory(endpoint));
+            client, state);
 
         await handler.HandleAsync(new AiJob(1, AiJobKind.Embed, "thread", "t1", AiJobState.Running, 0, 1, "h"), default);
     }
@@ -121,8 +121,7 @@ public sealed class EmbeddingTests : IDisposable
         var semantic = new SemanticSearch(
             new EmbeddingStore(save.Database),
             new AiClient(new LlmProviderFactory(endpoint), save.Interactions),
-            state,
-            new LlmProviderFactory(endpoint));
+            state);
 
         var hits = await semantic.SearchAsync("a journey abroad", 5);
 
@@ -150,7 +149,7 @@ public sealed class EmbeddingTests : IDisposable
         var hybrid = new HybridSearch(
             save.Database,
             new ArchiveSearch(save.Database),
-            new SemanticSearch(new EmbeddingStore(save.Database), new AiClient(factory, save.Interactions), state, factory));
+            new SemanticSearch(new EmbeddingStore(save.Database), new AiClient(factory, save.Interactions), state));
 
         var journey = await hybrid.SearchAsync("journey");
 
@@ -229,7 +228,7 @@ public sealed class EmbeddingTests : IDisposable
         new EmbeddingStore(save.Database).Write("e", [(SessionAbout(save, "knee"), "h", [1, 0])]);
 
         var factory = new LlmProviderFactory(endpoint);
-        var semantic = new SemanticSearch(new EmbeddingStore(save.Database), new AiClient(factory, save.Interactions), state, factory);
+        var semantic = new SemanticSearch(new EmbeddingStore(save.Database), new AiClient(factory, save.Interactions), state);
 
         Assert.False(semantic.Availability().IsAvailable);
         Assert.Empty(await semantic.SearchAsync("knee", 5));

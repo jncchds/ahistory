@@ -81,7 +81,7 @@ public sealed class AiLoggingPrivacyTests : IDisposable
             DisclaimerAcknowledgedVersion = AiSettings.CurrentDisclaimerVersion,
         };
 
-        settings.ExtractionConfirmedFor = AiConsent.Destination(settings, factory);
+        settings.ExtractionConfirmedFor = AiConsent.Destination(settings);
 
         var store = new AiSettingsStore(_directory, new Capture<AiSettingsStore>(lines));
         store.Save(settings);
@@ -97,7 +97,7 @@ public sealed class AiLoggingPrivacyTests : IDisposable
             new Capture<ExtractRunner>(lines));
 
         using var runner = new AiRunner(
-            jobs, state, [new ExtractJobHandler(extractor, state, factory)], new Capture<AiRunner>(lines));
+            jobs, state, [new ExtractJobHandler(extractor, state)], new Capture<AiRunner>(lines));
 
         new AiWork(save.Database, jobs, new SessionSegmenter(save.Database), runner).PlanExtraction();
 
