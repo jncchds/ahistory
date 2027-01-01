@@ -1,0 +1,75 @@
+@inherits Drawn
+<article class="line @(Item.IsOutgoing ? "mine" : null)" data-id="@Item.Row.Id">
+    <div class="bubble @(Item.IsOutgoing ? "outgoing" : null) @(Item.IsRevealed ? "revealed" : null)">
+        @* §4: a group line out of context often reads as nonsense, so it names its room and can be
+           opened up. *@
+        @if (Item.ShowsThreadLabel)
+        {
+            <span class="sender">@Item.ThreadLabel</span>
+        }
+        @if (!string.IsNullOrEmpty(Item.Row.Plaintext))
+        {
+            <p class="text @(Item.Row.IsFromGroup ? "from-group" : null)" dir="auto">@Item.Row.Plaintext</p>
+        }
+        @if (Item.Row.MediaCount > 0)
+        {
+            <Attachments Items="Attached" Count="Item.Row.MediaCount" />
+        }
+        @if (Item.IsDeletedOnPlatform)
+        {
+            <span class="deleted">@Item.DeletedLabel</span>
+        }
+        <footer>
+            @if (Item.IsUnreadByAi)
+            {
+                <em class="faint">not read by AI yet</em>
+            }
+            @if (Item.CanExpand)
+            {
+                <button type="button" class="link" aria-expanded="@(Item.IsExpanded ? "true" : "false")" @onclick="Item.ToggleContextCommand.ExecuteAsync">context</button>
+            }
+            <time class="faint">@Item.Timestamp</time>
+        </footer>
+        @if (Item.IsLoadingContext)
+        {
+            <span class="faint">loading context…</span>
+        }
+        @if (Item.IsExpanded)
+        {
+            <div class="context">
+                @foreach (var row in Item.Context)
+                {
+                    <p @key="row.Id"><span class="sender">@row.SenderLabel</span><span class="text" dir="auto">@row.Plaintext</span></p>
+                }
+            </div>
+        }
+    </div>
+</article>
+
+@code {
+    private MessageItem? _followed;
+    private IReadOnlyList<AttachmentRow>? _drawn;
+    private bool _stale = true;
+
+    [Parameter, EditorRequired] public MessageItem Item { get; set; } = null!;
+    [Parameter] public IReadOnlyList<AttachmentRow>? Attached { get; set; }
+
+    // A long conversation holds thousands of these, and the page above redraws for reasons that
+    // have nothing to do with them.
+    protected override bool ShouldRender() => _stale;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(Item, _followed))
+        {
+            _followed = Item;
+            _stale = true;
+            Item.PropertyChanged += (_, _) => { _stale = true; Redraw(); };
+        }
+
+        _stale |= !ReferenceEquals(Attached, _drawn);
+        _drawn = Attached;
+    }
+
+    protected override void OnAfterRender(bool firstRender) => _stale = false;
+}

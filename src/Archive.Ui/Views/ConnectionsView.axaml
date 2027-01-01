@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="clr-namespace:Archive.Ui.ViewModels"
+             xmlns:vm="clr-namespace:Archive.Presentation;assembly=Archive.Presentation"
+             xmlns:views="clr-namespace:Archive.Ui.Views"
              x:Class="Archive.Ui.Views.ConnectionsView"
              x:DataType="vm:ConnectionsViewModel">
 
@@ -47,7 +48,7 @@
             <TextBlock Text="{Binding AwaitingLabel}" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="220,10,Auto">
               <TextBox Grid.Column="0" Text="{Binding Answer}"
-                       PasswordChar="{Binding AwaitingIsSecret, Converter={x:Static vm:PasswordCharConverter.Instance}}" />
+                       PasswordChar="{Binding AwaitingIsSecret, Converter={x:Static views:PasswordCharConverter.Instance}}" />
               <Button Grid.Column="2" Content="Continue" Command="{Binding SubmitAnswerCommand}" />
             </Grid>
           </StackPanel>

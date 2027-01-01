@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Settings live in Directory.Build.props. Do not repeat them here. -->
+  <!--
+    The web head: the same pages as the desktop, drawn in a browser and served from a machine that
+    stays on (decisions.md D37). Always behind a password; there is no setting that turns it off.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="../Archive.Presentation/Archive.Presentation.csproj" />
+    <ProjectReference Include="../Archive.Logging/Archive.Logging.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,19 @@
+<header class="heading">
+    <div>
+        <h1>@Title</h1>
+        @if (Actions is not null)
+        {
+            <div class="actions">@Actions</div>
+        }
+    </div>
+    @if (ChildContent is not null)
+    {
+        <p class="subtle">@ChildContent</p>
+    }
+</header>
+
+@code {
+    [Parameter, EditorRequired] public string? Title { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

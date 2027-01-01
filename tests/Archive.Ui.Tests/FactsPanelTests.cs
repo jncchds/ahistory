@@ -1,6 +1,6 @@
 using Archive.Ai;
 using Archive.Ai.Extraction;
-using Archive.Ui.ViewModels;
+using Archive.Presentation;
 
 namespace Archive.Ui.Tests;
 

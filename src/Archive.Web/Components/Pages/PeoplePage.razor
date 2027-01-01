@@ -1,0 +1,186 @@
+@page "/people/{Key?}"
+@inherits TabPage<PeopleViewModel>
+<PageTitle>People · ahistory</PageTitle>
+<div class="split @(Key is null ? null : "open")">
+    <section class="list" aria-label="People">
+        <FilterBox Placeholder="Find a person or account" Value="@Model.Search" ValueChanged="value => Model.Search = value" />
+        <div class="under-filter">
+            <select aria-label="Which people" value="@((int)(Model.Filter?.Kind ?? PeopleFilterKind.Everyone))" @onchange="ChooseFilter">
+                @foreach (var filter in Model.Filters)
+                {
+                    <option value="@((int)filter.Kind)">@filter.Label</option>
+                }
+            </select>
+            @if (Model.HasMatches)
+            {
+                <span class="faint">@Model.MatchCount possible match(es) to review</span>
+            }
+        </div>
+        <PersonList People="Model.People" SelectedId="@Model.SelectedPerson?.Id" Address="/people"
+                    Describe="@(p => $"{p.IdentityCount} account(s) · {p.MessageCount:N0} messages")" />
+    </section>
+
+    <section class="reading scrolls">
+        <div class="page">
+            <a class="back" href="/people" aria-label="Back to people">‹ People</a>
+
+            @* §1: getting this wrong poisons everything later built on who said what. *@
+            @if (Model.PendingOwnerMerge is { } question)
+            {
+                <div class="notice danger" role="alertdialog" aria-label="Confirm">
+                    <p>@question</p>
+                    <div class="actions">
+                        <button type="button" class="accent" @onclick="() => Model.ConfirmOwnerMergeCommand.ExecuteAsync(null)">Yes, this account is me</button>
+                        <button type="button" @onclick="() => Model.CancelOwnerMergeCommand.Execute(null)">Cancel</button>
+                    </div>
+                </div>
+            }
+            <Problem Text="@Model.Error" />
+
+            @if (Model.SelectedPerson is not { } person)
+            {
+                <p class="subtle">Nobody is selected. A person is a human; an account is one profile on one platform. Choose someone to see which accounts are theirs.</p>
+            }
+            else
+            {
+                <form class="who" @onsubmit="() => Model.RenameCommand.ExecuteAsync(null)">
+                    <Avatar Name="@person.DisplayName" Size="large" />
+                    <div>
+                        <div class="actions">
+                            <input aria-label="Name" @bind="Model.NewName" />
+                            <button type="submit">Rename</button>
+                            @if (person.IsOwner)
+                            {
+                                <span class="tag">this is you</span>
+                            }
+                        </div>
+                        <span class="faint">@person.MessageCount.ToString("N0") messages across @Model.Accounts.Count account(s)</span>
+                    </div>
+                </form>
+
+                @* Matches first: they are the work, and a suggestion is only useful if it is seen. *@
+                @if (Model.Matches.Count > 0)
+                {
+                    <h2>Might also be this person</h2>
+                    <p class="subtle">Matched on names, which is a guess — nothing merges until you say so.</p>
+                    @foreach (var match in Model.Matches)
+                    {
+                        <div class="card account" @key="match">
+                            <Avatar Name="@match.OtherAccountName" />
+                            <span class="row-text">
+                                <span class="row-title"><strong class="clip">@match.OtherPersonName</strong> <span class="tag">@match.OtherPlatform</span></span>
+                                <span class="faint">@match.Reason</span>
+                            </span>
+                            <span class="actions">
+                                <button type="button" class="accent" @onclick="() => match.AcceptCommand.ExecuteAsync(null)">Same person</button>
+                                <button type="button" @onclick="() => match.RejectCommand.ExecuteAsync(null)">Not the same</button>
+                            </span>
+                        </div>
+                    }
+                }
+
+                <h2>Accounts</h2>
+                <p class="subtle">Moving an account never rewrites a message, so any of this can be undone.</p>
+                @foreach (var account in Model.Accounts)
+                {
+                    <div class="card account" @key="account">
+                        <Avatar Name="@account.Row.DisplayName" />
+                        <span class="row-text">
+                            <span class="row-title">
+                                <strong class="clip">@account.Row.DisplayName</strong> <span class="tag">@account.PlatformLabel</span>
+                                @* No platform id behind it: matched on a name alone, so it is a guess (§2). *@
+                                @if (account.Row.IsSynthetic)
+                                {
+                                    <span class="tag quiet">name only</span>
+                                }
+                            </span>
+                            <span class="faint">@account.Row.MessageCount.ToString("N0") messages</span>
+                        </span>
+                        <span class="actions">
+                            @* Filled when it is opened: everyone in the archive, for every account, is
+                               a great deal to send for a list that is mostly never looked at. *@
+                            @if (ReferenceEquals(_moving, account))
+                            {
+                                <select aria-label="Move to" @onchange="e => Move(account, e)">
+                                    <option value="">Move to…</option>
+                                    @foreach (var target in account.MoveTargets)
+                                    {
+                                        <option value="@target.Id">@target.DisplayName</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <button type="button" @onclick="() => _moving = account">Move to…</button>
+                            }
+                            @* The owner's own account is what makes "me" definite (P5), so this is not
+                               offered rather than offered and refused. *@
+                            @if (!account.IsSeeded)
+                            {
+                                <button type="button" @onclick="() => account.DetachCommand.ExecuteAsync(null)">Detach</button>
+                            }
+                        </span>
+                    </div>
+                }
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private AccountItem? _moving;
+    private string? _openKey;
+    private bool _loaded;
+
+    [Parameter] public string? Key { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+
+        _loaded = true;
+        Go();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_loaded)
+        {
+            Go();
+        }
+    }
+
+    private void Go()
+    {
+        if (Key is null || Key == _openKey)
+        {
+            return;
+        }
+
+        _openKey = Key;
+
+        if (Model.People.FirstOrDefault(p => PageKey.Of(p.Id) == Key) is { } person)
+        {
+            Model.SelectedPerson = person;
+        }
+        else
+        {
+            // Merged into somebody else since this address was made.
+            Navigation.NavigateTo("/people", replace: true);
+        }
+    }
+
+    private void ChooseFilter(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var kind))
+        {
+            Model.Filter = Model.Filters.FirstOrDefault(f => (int)f.Kind == kind);
+        }
+    }
+
+    private void Move(AccountItem account, ChangeEventArgs e)
+    {
+        _moving = null;
+        account.MoveTarget = account.MoveTargets.FirstOrDefault(p => p.Id == e.Value?.ToString());
+    }
+}

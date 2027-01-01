@@ -45,6 +45,37 @@ public sealed class SolutionLayoutTests
         Assert.Equal(["Archive.Logging", "Archive.Ui"], references);
     }
 
+    /// <summary>The web head stays as thin as the desktop one, and never reaches the desktop's views.</summary>
+    [Fact]
+    public void The_web_head_depends_only_on_the_presentation_and_logging_projects()
+    {
+        var references = ProjectReferencesOf("src/Archive.Web/Archive.Web.csproj");
+
+        Assert.Equal(["Archive.Logging", "Archive.Presentation"], references);
+    }
+
+    /// <summary>
+    /// What both heads share is drawn by neither.
+    /// </summary>
+    /// <remarks>
+    /// One reference to Avalonia here would ship a desktop toolkit to a server and, worse, let a
+    /// view model start assuming there is one window (decisions.md D37).
+    /// </remarks>
+    [Fact]
+    public void The_presentation_project_references_no_ui_toolkit()
+    {
+        const string Project = "src/Archive.Presentation/Archive.Presentation.csproj";
+
+        var packages = XDocument.Load(Path.Combine(RepoRoot.Find().FullName, Project))
+            .Descendants("PackageReference")
+            .Select(r => r.Attribute("Include")?.Value ?? string.Empty);
+
+        Assert.DoesNotContain(packages, p =>
+            p.StartsWith("Avalonia", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain("Archive.Ui", ProjectReferencesOf(Project));
+    }
+
     [Fact]
     public void Every_source_project_depends_on_core_except_core_itself()
     {
@@ -52,7 +83,8 @@ public sealed class SolutionLayoutTests
         {
             var references = ProjectReferencesOf(project);
             var reachesCore = references.Contains("Archive.Core")
-                || references.Contains("Archive.Ui");   // the head reaches Core transitively
+                || references.Contains("Archive.Ui")              // the desktop head, transitively
+                || references.Contains("Archive.Presentation");   // the web head, likewise
 
             Assert.True(reachesCore, $"{ProjectName(project)} does not reference Archive.Core.");
         }

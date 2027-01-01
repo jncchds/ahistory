@@ -21,12 +21,17 @@ namespace Archive.Logging;
 /// file keeps everything.
 /// </param>
 /// <param name="RetainedDays">How many days of logs to keep.</param>
+/// <param name="QuietSources">
+/// Loggers held to warnings and worse, by name prefix. The web head names the framework here: it
+/// logs the address of every request, which is a record of who was read and when.
+/// </param>
 public sealed record LogSettings(
     string Directory,
     LogEventLevel MinimumLevel = LogEventLevel.Information,
     bool ToConsole = false,
     LogEventLevel ConsoleMinimumLevel = LogEventLevel.Warning,
-    int RetainedDays = 14)
+    int RetainedDays = 14,
+    IReadOnlyList<string>? QuietSources = null)
 {
     /// <summary>
     /// The default location: under the user's application data, never beside the save.
@@ -86,6 +91,11 @@ public static class ArchiveLog
                 rollOnFileSizeLimit: true,
                 shared: true,
                 outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3} {SourceContext} {Message:lj}{NewLine}{Exception}");
+
+        foreach (var source in settings.QuietSources ?? [])
+        {
+            configuration = configuration.MinimumLevel.Override(source, LogEventLevel.Warning);
+        }
 
         if (settings.ToConsole)
         {

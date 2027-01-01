@@ -1,0 +1,145 @@
+@page "/accounts"
+@inherits SharedPage<ConnectionsViewModel>
+<PageTitle>Accounts · ahistory</PageTitle>
+<SharedView>
+<div class="page">
+    <Heading Title="Accounts">An export goes stale the day it is made. Connect an account and the archive reads it directly — the history it already has, and what arrives while the server runs.</Heading>
+
+    <Section Title="Telegram">
+    @* The switch. Nothing is contacted until it is on, and off means off now. *@
+    <label class="check"><input type="checkbox" checked="@Model.IsEnabled" disabled="@(!Model.CanConnect)" @onchange="e => Do(() => Model.IsEnabled = e.Value is true)" /> Read my Telegram account</label>
+
+    @if (Model.IsEnabled)
+    {
+        if (!Model.IsSignedIn)
+        {
+            <h3>Your Telegram application</h3>
+            <p class="subtle">Sign in at my.telegram.org, open 'API development tools' and create an application. The id and hash identify the application, not you.</p>
+            <form class="fields" @onsubmit="SaveApplication">
+                <input placeholder="api_id" aria-label="api_id" inputmode="numeric" autocomplete="off" @bind="_apiId" />
+                <input type="password" placeholder="@(Model.ApiHash is { Length: > 0 } ? "api_hash is saved" : "api_hash")" aria-label="api_hash" autocomplete="off" @bind="_apiHash" />
+                <button type="submit">Save</button>
+            </form>
+
+            <form class="fields" @onsubmit="SignIn">
+                <input type="tel" placeholder="+49 …" aria-label="Phone number" autocomplete="tel" @bind="_phone" />
+                <button type="submit" disabled="@(!Model.CanSignIn)">Sign in</button>
+            </form>
+
+            @if (Model.Awaiting is not null)
+            {
+                <form class="fields" @onsubmit="Answer">
+                    <label for="answer">@Model.AwaitingLabel</label>
+                    <input id="answer" type="@(Model.AwaitingIsSecret ? "password" : "text")" autocomplete="off" @bind="_answer" />
+                    <button type="submit" disabled="@Model.IsWorking">Continue</button>
+                </form>
+            }
+        }
+        else
+        {
+            <div class="card account">
+                <span class="row-text"><strong>Signed in as @Model.AccountName</strong><span class="faint">@Model.SessionNote</span></span>
+                <button type="button" @onclick="() => Do(() => Model.DisconnectCommand.ExecuteAsync(null))">Sign out of Telegram</button>
+            </div>
+            <div class="actions">
+                <button type="button" class="accent" disabled="@(!Model.CanRead)" @onclick="() => Do(() => Model.ReadNowCommand.ExecuteAsync(null))">Read now</button>
+                <label class="check"><input type="checkbox" checked="@Model.KeepReading" @onchange="e => Do(() => Model.KeepReading = e.Value is true)" /> Keep reading while the server runs</label>
+            </div>
+            <p class="faint">With this on, the server signs in again by itself after a restart and catches up on what it missed.</p>
+        }
+
+        @if (Model.IsWorking)
+        {
+            <progress></progress>
+        }
+        <p class="subtle" role="status">@Model.Status</p>
+        <Problem Text="@Model.Error" />
+    }
+    </Section>
+
+        @* An account is every channel someone follows as well as everyone they have written to, so
+           what belongs in the archive is decided rather than assumed (D34). *@
+    @if (Model.IsEnabled && Model.HasChats)
+        {
+            <Section Title="Which chats to keep">
+            <p class="subtle">Nothing is read until you keep it. A chat you have not decided about is not skipped — it is waiting, and including it later reads its history from the start.</p>
+            <FilterBox Placeholder="Filter by name" Value="@Model.ChatFilter" ValueChanged="value => Do(() => Model.ChatFilter = value)" />
+            <div class="actions">
+                <button type="button" @onclick="() => Do(() => Model.IncludeDirectCommand.Execute(null))">Keep all direct chats</button>
+                <button type="button" @onclick="() => Do(() => Model.IgnoreChannelsCommand.Execute(null))">Skip all channels</button>
+                <span class="faint">@Model.IncludedCount kept, @Model.UndecidedCount still to decide</span>
+            </div>
+            <div class="chats">
+                @foreach (var chat in Model.VisibleChats)
+                {
+                    <div class="card account" @key="chat.ChatId">
+                        <span class="row-text"><span class="clip">@chat.Title</span><span class="faint">@chat.Kind · @chat.LastActive · @chat.MessageCount.ToString("N0") in the archive</span></span>
+                        <span class="actions">
+                            <button type="button" class="small" disabled="@chat.IsIncluded" @onclick="() => Do(() => chat.IncludeCommand.Execute(null))">Keep</button>
+                            <button type="button" class="small" disabled="@chat.IsIgnored" @onclick="() => Do(() => chat.IgnoreCommand.Execute(null))">Skip</button>
+                        </span>
+                    </div>
+                }
+            </div>
+            </Section>
+    }
+</div>
+</SharedView>
+
+@code {
+    // Held here until submitted. A half-typed code belongs to the device it is being typed on, and
+    // what is already saved is not sent back out to a browser.
+    private string? _apiId;
+    private string? _apiHash;
+    private string? _phone;
+    private string? _answer;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _apiId = Model.ApiId;
+    }
+
+    private Task SaveApplication()
+    {
+        var (id, hash) = (_apiId, _apiHash);
+        _apiHash = null;
+
+        return Do(() =>
+        {
+            Model.ApiId = id;
+
+            if (!string.IsNullOrWhiteSpace(hash))
+            {
+                Model.ApiHash = hash;
+            }
+
+            Model.SaveApplicationCommand.Execute(null);
+        });
+    }
+
+    private Task SignIn()
+    {
+        var phone = _phone;
+
+        return Do(() =>
+        {
+            Model.PhoneNumber = phone;
+
+            return Model.SignInCommand.ExecuteAsync(null);
+        });
+    }
+
+    private Task Answer()
+    {
+        var answer = _answer;
+        _answer = null;
+
+        return Do(() =>
+        {
+            Model.Answer = answer;
+
+            return Model.SubmitAnswerCommand.ExecuteAsync(null);
+        });
+    }
+}

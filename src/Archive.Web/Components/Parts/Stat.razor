@@ -1,0 +1,11 @@
+<div class="stat">
+    <dt>@Label</dt>
+    <dd>@Value.ToString("N0")</dd>
+    <span class="faint">@Hint</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string? Label { get; set; }
+    [Parameter] public long Value { get; set; }
+    [Parameter] public string? Hint { get; set; }
+}

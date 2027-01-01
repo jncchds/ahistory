@@ -1,0 +1,77 @@
+@page "/ai-activity"
+@inherits TabPage<AiStatsViewModel>
+<PageTitle>AI activity · ahistory</PageTitle>
+@if (!Model.IsAvailable)
+{
+    <NotFound />
+}
+else
+{
+    <div class="page">
+        <Heading Title="AI activity" />
+        <Section Title="Progress">
+        <p>@Model.CoverageLine</p>
+        <progress class="full" max="1" value="@Model.CoverageFraction.ToString(CultureInfo.InvariantCulture)"></progress>
+        <p class="subtle">@Model.QueueLine</p>
+        <p class="subtle">@Model.BuiltLine</p>
+        @* A run held by the budget looks paused. Saying why is the difference between a limit and a fault. *@
+        @if (Model.BudgetLine is { } budget)
+        {
+            <p class="card">@(Model.IsOverBudget ? "⏸ " : null)@budget</p>
+        }
+        <div class="actions">
+            <button type="button" class="accent" @onclick="() => Model.StartCommand.ExecuteAsync(null)">Look for work</button>
+            @if (Model.IsWorking)
+            {
+                <button type="button" @onclick="() => Model.PauseCommand.ExecuteAsync(null)">Pause</button>
+            }
+            @if (Model.HasFailures)
+            {
+                <button type="button" @onclick="() => Model.RetryFailedCommand.ExecuteAsync(null)">Retry failed</button>
+            }
+        </div>
+        @* §11.2: one question with the scope, the cost and the destination in it, before a model
+           reads anything. *@
+        @if (Model.NeedsConfirmation)
+        {
+            <div class="notice">
+                <p>@Model.ConfirmationText</p>
+                <div class="actions">
+                    <button type="button" class="accent" @onclick="() => Model.ConfirmCommand.ExecuteAsync(null)">Read them</button>
+                    <button type="button" @onclick="() => Model.DeclineCommand.Execute(null)">Not now</button>
+                </div>
+            </div>
+        }
+        <p class="faint">Work happens for as long as the server runs, whether or not this page is open, and stopping is free — a job that was interrupted is picked up again next time, not started over.</p>
+
+        </Section>
+
+        <Section Title="Model calls">
+        <p>@Model.Summary</p>
+        @* No money column: a price for an endpoint somebody configured would be a confident wrong number. *@
+        <div class="table">
+            <table>
+                <thead><tr><th>What</th><th>Calls</th><th>Failed</th><th>Tokens</th><th>Median</th></tr></thead>
+                <tbody>
+                    @foreach (var row in Model.Rows)
+                    {
+                        <tr><td>@row.Purpose</td><td>@row.Calls</td><td>@row.Failures</td><td>@row.Tokens</td><td>@row.Median</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (Model.Failures.Count > 0)
+        {
+            <h3>Failures</h3>
+            <ul class="plain subtle">@foreach (var failure in Model.Failures) { <li>@failure</li> }</ul>
+        }
+        @if (Model.RecordsPromptBodies)
+        {
+            <p class="notice">Full request and response text is being recorded. That puts your messages into this archive a second time. Turn it off on the AI page when you are done debugging.</p>
+        }
+        <button type="button" @onclick="() => Model.ClearCommand.ExecuteAsync(null)">Clear statistics</button>
+        <p class="faint">These are counts, durations and error kinds — nothing here quotes a message. Clearing them affects nothing else in the archive.</p>
+        </Section>
+        <Problem Text="@Model.Error" />
+    </div>
+}

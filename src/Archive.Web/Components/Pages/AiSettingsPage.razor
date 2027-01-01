@@ -1,0 +1,126 @@
+@page "/ai"
+@inherits TabPage<AiSettingsViewModel>
+<PageTitle>AI · ahistory</PageTitle>
+<div class="page">
+    <Heading Title="AI">
+        <Actions>
+            <button type="button" @onclick="() => Model.RevertCommand.Execute(null)">Revert</button>
+            <button type="button" @onclick="() => Model.TestConnectionCommand.ExecuteAsync(null)">Test connection</button>
+            <button type="button" class="accent" disabled="@(!Model.CanSave)" @onclick="() => Model.SaveCommand.ExecuteAsync(null)">Save</button>
+        </Actions>
+        <ChildContent>The archive works without any of this. Switching it on lets a language model read your messages and build facts and a diary from them, in the background, while you keep reading.</ChildContent>
+    </Heading>
+
+    @if (Model.IsBusy)
+    {
+        <progress></progress>
+    }
+    <p role="status">@Model.Status</p>
+    <Problem Text="@Model.Error" />
+    <div class="columns">
+    <Section Title="Connection">
+    <label class="check"><input type="checkbox" @bind="Model.Enabled" /> Enable AI features</label>
+    @if (Model.Enabled)
+    {
+        <div class="notice">
+            <p>@AiSettingsViewModel.Disclaimer</p>
+            <label class="check"><input type="checkbox" @bind="Model.DisclaimerAccepted" /> I understand</label>
+        </div>
+    }
+
+    <label>Provider
+        <select value="@Model.Provider?.Kind.ToString()" @onchange="e => Model.Provider = Model.Providers.FirstOrDefault(p => p.Kind.ToString() == e.Value?.ToString())">
+            @foreach (var provider in Model.Providers)
+            {
+                <option value="@provider.Kind.ToString()">@provider.Label</option>
+            }
+        </select>
+    </label>
+    <label>Endpoint
+        <input type="url" placeholder="Leave empty for this provider's default" @bind="Model.Endpoint" />
+    </label>
+    <p class="faint">The server calls this address, so "localhost" means the server — inside a container, the container itself.</p>
+    <label>API key
+        <input type="password" autocomplete="off" placeholder="@(Model.ApiKey.Length > 0 ? "A key is set. Type to replace it." : "Leave empty for a local model")" @bind="_newKey" @bind:after="TakeKey" />
+    </label>
+    @if (Model.ApiKey.Length > 0)
+    {
+        <button type="button" class="small" @onclick="() => Model.ApiKey = string.Empty">Remove the key</button>
+    }
+    <p class="faint">Stored in plain text in the settings file, which lives beside the server's logs and not inside the archive — so a save you copy or hand to someone carries no key.</p>
+
+    </Section>
+
+    <Section Title="Models">
+    @* Freeform with suggestions, never a closed list: a gateway routinely serves models it does not
+       advertise. *@
+    <datalist id="models">@foreach (var model in Model.ModelSuggestions) { <option value="@model"></option> }</datalist>
+    <button type="button" @onclick="() => Model.LoadModelsCommand.ExecuteAsync(null)">Load models</button>
+    <label>Main model <input list="models" placeholder="Must support tool calling" @bind="Model.MainModel" @bind:event="oninput" /></label>
+    <label>Utility model (optional) <input list="models" placeholder="Leave empty to use the main model" @bind="Model.UtilityModel" /></label>
+    <p class="faint">A cheaper model for the mechanical half of the work — reading sessions one at a time. Locally, a second model usually costs more in memory than it saves, so leaving this empty is normal.</p>
+    <label>Embedding model (optional) <input list="models" placeholder="Leave empty to keep search keyword-only" @bind="Model.EmbeddingModel" /></label>
+    <p class="faint">Lets search find conversations by meaning as well as by words.</p>
+    @if (Model.EmbeddingNote is { } note)
+    {
+        <p class="notice">@note</p>
+    }
+    <label>Vision model (optional) <input list="models" placeholder="Leave empty not to read images" @bind="Model.VisionModel" /></label>
+    <p class="faint">Copies the text out of screenshots so search can find it. Every photo is sent to be read — often the main model, if it is one that can see.</p>
+    <label>Transcription model (optional) <input list="models" placeholder="Leave empty not to transcribe" @bind="Model.TranscriptionModel" /></label>
+    <p class="faint">Turns voice and video messages into searchable text. Needs an endpoint that serves /audio/transcriptions — OpenAI does; most chat-only servers do not.</p>
+    </Section>
+
+    <Section Title="How it works">
+    <label>Write facts and diary in <input placeholder="English" @bind="Model.OutputLanguage" /></label>
+    <p class="faint">The language the model writes in. Your messages are read in whatever language they were written.</p>
+    <label>Calls at once <input type="number" min="1" max="16" @bind="Model.MaxParallelCalls" /></label>
+    <label>Daily token budget <input type="number" min="0" step="100000" @bind="Model.DailyTokenBudget" /></label>
+    <p class="faint">The most tokens model work may spend in any 24 hours; 0 for no limit. When it is reached, work waits and carries on by itself as the day moves on. Set one before pointing this at a paid endpoint.</p>
+    <label>Wait for an answer (seconds) <input type="number" min="10" max="1800" step="30" @bind="Model.TimeoutSeconds" /></label>
+    <p class="faint">How long one call may take before it is retried. A local model that has to load from a hard drive can need several minutes for its first answer.</p>
+    <label class="check"><input type="checkbox" @bind="Model.RecordPromptBodies" /> Record the full text of every request and response</label>
+    <p class="faint">For debugging a prompt. It puts your messages into the archive a second time, in a form that is much easier to read out of by accident — leave it off unless you are looking at something.</p>
+    <p class="faint">Settings file, on the server: <code>@Model.SettingsPath</code></p>
+    </Section>
+
+    @if (Model.CanOptOut)
+    {
+        <Section Title="This archive">
+        <p class="subtle">For an archive built from someone else's correspondence, or one that should simply never be profiled. Stored in the archive itself, so it holds on any machine it is opened on.</p>
+        <button type="button" @onclick="() => Model.ToggleOptOutCommand.ExecuteAsync(null)">@Model.OptOutLabel</button>
+        </Section>
+    }
+
+    @if (Model.CanOfferForget)
+    {
+        <Section Title="Forget everything the AI produced">
+        <p class="subtle">@Model.ForgetSummary</p>
+        <p class="faint">This cannot be undone. Settings, consent and the people you left out are kept. Type forget to confirm.</p>
+        <div class="actions">
+            <input class="short" placeholder="forget" aria-label="Type forget to confirm" autocomplete="off" @bind="Model.ForgetConfirmation" @bind:event="oninput" />
+            <button type="button" class="danger" disabled="@(!Model.CanForget)" @onclick="() => Model.ForgetEverythingCommand.ExecuteAsync(null)">Forget everything</button>
+        </div>
+        @if (Model.UnusedVectors > 0)
+        {
+            <p class="subtle">@Model.UnusedVectors.ToString("N0") vector(s) belong to models no longer in use. <button type="button" class="small" @onclick="() => Model.ClearUnusedVectorsCommand.ExecuteAsync(null)">Clear them</button></p>
+        }
+        </Section>
+    }
+    </div>
+</div>
+
+@code {
+    private string? _newKey;
+
+    // The stored key never goes out to the browser; only a new one comes in.
+    private void TakeKey()
+    {
+        if (!string.IsNullOrWhiteSpace(_newKey))
+        {
+            Model.ApiKey = _newKey.Trim();
+        }
+
+        _newKey = null;
+    }
+}

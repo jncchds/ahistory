@@ -1,6 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="clr-namespace:Archive.Ui.ViewModels"
+             xmlns:vm="clr-namespace:Archive.Presentation;assembly=Archive.Presentation"
              xmlns:views="clr-namespace:Archive.Ui.Views"
              xmlns:data="clr-namespace:Archive.Data;assembly=Archive.Data"
              x:Class="Archive.Ui.Views.SearchView"

@@ -1,0 +1,27 @@
+@page "/"
+@inherits TabPage<OverviewViewModel>
+<PageTitle>Overview · ahistory</PageTitle>
+<div class="page">
+    <Heading Title="Overview" />
+    <Problem Text="@Model.Error" />
+    @if (Model.Summary is { } summary)
+    {
+        if (Model.IsEmpty)
+        {
+            @* An empty archive is a normal first state, not an error. *@
+            <div class="empty"><strong>This archive is empty</strong><p><a href="/import">Open Import</a> and choose an exported folder.</p></div>
+        }
+        else
+        {
+            <dl class="stats">
+                <Stat Label="Messages" Value="summary.Messages" Hint="@($"last import {Model.LastImport}")" />
+                <Stat Label="People" Value="summary.People" Hint="@($"{summary.Identities:N0} platform accounts, {summary.SyntheticIdentities:N0} by name only")" />
+                <Stat Label="Conversations" Value="summary.Threads" Hint="@($"{summary.Sources:N0} import source(s)")" />
+                <Stat Label="Media files" Value="summary.MediaFiles" />
+            </dl>
+            <Section Title="Whose archive this is">
+                <div class="account"><Avatar Name="@summary.OwnerName" /><strong>@summary.OwnerName</strong></div>
+            </Section>
+        }
+    }
+</div>

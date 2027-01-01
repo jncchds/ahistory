@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="clr-namespace:Archive.Ui.ViewModels"
+             xmlns:vm="clr-namespace:Archive.Presentation;assembly=Archive.Presentation"
+             xmlns:views="clr-namespace:Archive.Ui.Views"
              xmlns:controls="clr-namespace:Archive.Ui.Controls"
              xmlns:data="clr-namespace:Archive.Data;assembly=Archive.Data"
              x:Class="Archive.Ui.Views.PersonView"
@@ -25,7 +26,7 @@
         Alignment carries the speaker, as in any messaging app: yours on the right, theirs on the
         left. The bubble's flattened corner points back at whoever said it.
       -->
-      <Grid Margin="0,2" HorizontalAlignment="{Binding Alignment}" MaxWidth="620">
+      <Grid Margin="0,2" HorizontalAlignment="{Binding IsOutgoing, Converter={x:Static views:SpeakerAlignment.Instance}}" MaxWidth="620">
         <Border Classes="bubble" Classes.outgoing="{Binding IsOutgoing}"
                 Classes.revealed="{Binding IsRevealed}" Padding="12,8">
           <StackPanel Spacing="3">

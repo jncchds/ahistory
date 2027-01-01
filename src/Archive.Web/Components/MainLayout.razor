@@ -1,0 +1,137 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject OpenSave Save
+@inject AiState Ai
+@inject Archive.Core.ArchiveOptions Options
+@inject SearchViewModel Search
+@inject NavigationManager Navigation
+
+<div class="shell">
+    @* The sidebar ANalyze has: pages, then what is going on, then this browser's own
+       settings. Folding it and the theme belong to the browser, so theme.js does both. *@
+    <aside class="sidebar">
+        <button type="button" class="entry" data-do="fold" title="Menu">
+            <span class="glyph" aria-hidden="true">☰</span>
+            <span class="label"><strong>ahistory</strong></span>
+            <span class="pill label-only">v@(Version)</span>
+        </button>
+        @if (Save.IsReady)
+        {
+            <form class="label-only" role="search" @onsubmit="SearchAsync">
+                <input type="search" placeholder="Find messages…" aria-label="Find messages" @bind="_query" />
+            </form>
+        }
+        <nav aria-label="Main">
+            @if (Save.IsReady)
+            {
+                @foreach (var entry in Pages)
+                {
+                    @* P1: switched off, AI leaves nothing here but the page its switch is on. *@
+                    if (!entry.NeedsAi || Ai.Current.Enabled)
+                    {
+                        <NavLink class="entry" title="@entry.Title" href="@entry.Address" Match="@(entry.Address == "/" ? NavLinkMatch.All : NavLinkMatch.Prefix)">
+                            <span class="glyph" aria-hidden="true">@entry.Glyph</span>
+                            <span class="label">@entry.Title</span>
+                        </NavLink>
+                    }
+                }
+                <div class="label-only"><Activity /></div>
+            }
+        </nav>
+        <footer>
+            <div class="entry still" title="@Options.DatabasePath">
+                <span class="glyph" aria-hidden="true">🗄️</span>
+                <span class="label">@Path.GetFileNameWithoutExtension(Options.DatabasePath)</span>
+            </div>
+            @* target: a whole new page, so the live connection behind this one is closed. *@
+            <a class="entry" href="/sign-out" target="_top" title="Sign out">
+                <span class="glyph" aria-hidden="true">🚪</span>
+                <span class="label">Sign out</span>
+            </a>
+            <button type="button" class="entry" data-do="theme" title="Change theme">
+                <span class="glyph theme-glyph" aria-hidden="true"></span>
+                <span class="label theme-label">Theme: </span>
+            </button>
+        </footer>
+    </aside>
+    <div class="shade" data-do="fold"></div>
+    <main>
+        @if (Save.IsReady)
+        {
+            <ErrorBoundary @ref="_boundary">
+                <ChildContent>@Body</ChildContent>
+                <ErrorContent>
+                    <div class="page">
+                        <Heading Title="This page stopped working" />
+                        <p class="subtle">What went wrong is in the server's log. Nothing in the archive was affected.</p>
+                        <button type="button" @onclick="() => _boundary?.Recover()">Try again</button>
+                    </div>
+                </ErrorContent>
+            </ErrorBoundary>
+        }
+        else
+        {
+            <UpgradePage />
+        }
+    </main>
+</div>
+
+@code {
+    private sealed record SidebarPage(string Address, string Glyph, string Title, bool NeedsAi = false);
+
+    // In the order the desktop has them.
+    private static readonly SidebarPage[] Pages =
+    [
+        new("/", "📊", "Overview"),
+        new("/import", "📥", "Import"),
+        new("/accounts", "🔌", "Accounts"),
+        new("/conversations", "💬", "Conversations"),
+        new("/diary", "📔", "Diary", NeedsAi: true),
+        new("/search", "🔎", "Search"),
+        new("/people", "👥", "People"),
+        new("/threads", "🧵", "Threads"),
+        new("/ai", "✨", "AI"),
+        new("/ai-activity", "⏱️", "AI activity", NeedsAi: true),
+    ];
+
+    private static readonly string Version =
+        typeof(MainLayout).Assembly.GetName().Version?.ToString(3) ?? string.Empty;
+
+    private ErrorBoundary? _boundary;
+    private string? _query;
+
+    // Handed over in memory rather than in the address: what somebody searched for would stay in
+    // the browser's history and in a proxy's log (P6).
+    private async Task SearchAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_query))
+        {
+            return;
+        }
+
+        Search.Query = _query.Trim();
+        _query = null;
+        Navigation.NavigateTo("/search");
+
+        await Search.RunCommand.ExecuteAsync(null);
+    }
+
+    protected override void OnInitialized()
+    {
+        Ai.Changed += OnAiChanged;
+        Save.Opened += OnOpened;
+    }
+
+    // Moving to another page is a way out of a broken one.
+    protected override void OnParametersSet() => _boundary?.Recover();
+
+    public void Dispose()
+    {
+        Ai.Changed -= OnAiChanged;
+        Save.Opened -= OnOpened;
+    }
+
+    private void OnAiChanged(object? sender, EventArgs e) => _ = InvokeAsync(StateHasChanged);
+
+    private void OnOpened() => _ = InvokeAsync(StateHasChanged);
+}

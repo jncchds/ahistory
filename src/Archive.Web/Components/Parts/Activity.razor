@@ -1,0 +1,37 @@
+@inherits Drawn
+@inject ImportViewModel Import
+@inject AiStatsViewModel Stats
+@inject AiState Ai
+@* What the server is doing now, from whichever page. Nothing at all when it is doing nothing. *@
+<SharedView>
+    @if (Import.IsImporting || Import.IsCheckingWatched)
+    {
+        <div class="sidebar-title">Activity</div>
+        <a class="doing" href="/import">
+            <strong>@(Import.IsImporting ? "Importing" : "Checking folders")</strong>
+            <progress class="full"></progress>
+            @if (Import.IsImporting)
+            {
+                <span class="faint">@Import.MessagesSeen.ToString("N0") messages read</span>
+            }
+        </a>
+    }
+</SharedView>
+@if (Ai.Current.Enabled && Stats.IsWorking)
+{
+    <div class="sidebar-title">Reading</div>
+    <a class="doing" href="/ai-activity">
+        <progress class="full" max="1" value="@Stats.CoverageFraction.ToString(CultureInfo.InvariantCulture)"></progress>
+        <span class="faint">@Stats.QueueLine</span>
+    </a>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        Follow(Import);
+        Follow(Stats);
+    }
+
+    protected override Task OnInitializedAsync() => Ai.Current.Enabled ? Stats.RefreshAsync() : Task.CompletedTask;
+}

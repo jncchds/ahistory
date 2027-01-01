@@ -1,0 +1,65 @@
+@* A file the export left out is a normal state (§2), and is said rather than drawn as a broken one. *@
+@if (Items is null)
+{
+    <span class="faint">@Count attachment(s)</span>
+}
+else
+{
+    @foreach (var item in Items)
+    {
+        if (item.Hash is null)
+        {
+            <span class="faint">@(item.StickerEmoji is { } missing ? missing + " " : null)@(item.FileName ?? "attachment") — not included in the export</span>
+            continue;
+        }
+
+        var url = MediaFiles.Url(item.Hash);
+
+        switch (MediaFiles.Shows(item))
+        {
+            case "image":
+                <a class="picture @(item.Kind == "sticker" ? "sticker" : null)" href="@url" target="_blank" rel="noopener">
+                    <img src="@url" alt="@(item.StickerEmoji ?? "photo")" loading="lazy" width="@item.Width" height="@item.Height" />
+                </a>
+                break;
+
+            case "video" when item.Kind is "sticker" or "animation":
+                <video class="@item.Kind" src="@url" width="@item.Width" height="@item.Height" muted loop playsinline controls preload="metadata"></video>
+                break;
+
+            case "video":
+                <video src="@url" width="@item.Width" height="@item.Height" controls playsinline preload="metadata"></video>
+                break;
+
+            case "audio":
+                <span class="audio">
+                    <audio src="@url" controls preload="none"></audio>
+                    @if (item.DurationSeconds is { } seconds)
+                    {
+                        <span class="faint">@Length(seconds)</span>
+                    }
+                </span>
+                break;
+
+            default:
+                <a class="file" href="@url" download target="_top">@(item.StickerEmoji ?? "⬇") @(item.FileName ?? (item.Kind ?? "file") + item.Extension) <span class="faint">@Size(item.ByteSize)</span></a>
+                break;
+        }
+    }
+}
+
+@code {
+    [Parameter] public IReadOnlyList<AttachmentRow>? Items { get; set; }
+    [Parameter] public long Count { get; set; }
+
+    private static string Length(long seconds) =>
+        string.Create(CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}");
+
+    private static string? Size(long? bytes) => bytes switch
+    {
+        null => null,
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024} KB",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1048576.0:0.0} MB"),
+    };
+}

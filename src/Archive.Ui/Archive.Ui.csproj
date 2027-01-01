@@ -1,23 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Settings live in Directory.Build.props. Do not repeat them here. -->
-  <!-- Avalonia packages arrive in M4; this project is a stub until then. -->
+  <!-- The Avalonia drawing of Archive.Presentation. View models live there, not here. -->
 
   <ItemGroup>
-    <ProjectReference Include="../Archive.Ai/Archive.Ai.csproj" />
     <ProjectReference Include="../Archive.Core/Archive.Core.csproj" />
-    <ProjectReference Include="../Archive.Data/Archive.Data.csproj" />
-    <ProjectReference Include="../Archive.Media/Archive.Media.csproj" />
-    <ProjectReference Include="../Archive.Import/Archive.Import.csproj" />
-    <ProjectReference Include="../Archive.Sync/Archive.Sync.csproj" />
+    <ProjectReference Include="../Archive.Presentation/Archive.Presentation.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.2" />
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
   </ItemGroup>
 
 </Project>

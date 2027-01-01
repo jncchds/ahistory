@@ -1,0 +1,191 @@
+@page "/conversations/{Key?}"
+@inherits TabPage<PersonViewModel>
+@inject AttachmentLookup Files
+<PageTitle>Conversations · ahistory</PageTitle>
+@* On a phone the list and the conversation take turns; "open" says whose turn it is. *@
+<div class="split @(Key is null ? null : "open") @(_factsOpen ? "facts-open" : null)">
+    <section class="list" aria-label="People">
+        <FilterBox Placeholder="Filter people" Value="@Model.PersonFilter" ValueChanged="value => Model.PersonFilter = value" />
+        <PersonList People="Model.People" SelectedId="@Model.SelectedPerson?.Id" Address="/conversations" />
+    </section>
+
+    <section class="reading">
+        @if (Model.SelectedPerson is { } person)
+        {
+            <header>
+                <a class="back" href="/conversations" aria-label="Back to people">‹</a>
+                <Avatar Name="@person.DisplayName" />
+                <div class="row-text">
+                    <strong class="clip">@person.DisplayName</strong>
+                    <span class="faint">@person.MessageCount.ToString("N0") messages</span>
+                </div>
+                @if (Model.Facts?.IsAvailable == true)
+                {
+                    <button type="button" class="facts-toggle" @onclick="() => _factsOpen = !_factsOpen">What is known</button>
+                }
+            </header>
+        }
+        <Problem Text="@Model.Error" />
+        <Stream @ref="_stream" HasMore="Model.HasMore" HasNewer="Model.HasNewer"
+                LoadOlder="() => PageAsync(Model.LoadMoreCommand)" LoadNewer="() => PageAsync(Model.LoadNewerCommand)">
+            @if (Model.IsBusy)
+            {
+                <p class="faint centre">loading more messages…</p>
+            }
+            @foreach (var item in Model.Items)
+            {
+                if (item is SilenceItem silence)
+                {
+                    <div class="silence" @key="silence"><span>@silence.Text</span></div>
+                }
+                else if (item is MessageItem message)
+                {
+                    <MessageBubble @key="message.Row.Id" Item="message" Attached="Files.For(message.Row.Id)" />
+                }
+            }
+        </Stream>
+    </section>
+
+    @* Absent, not empty and not disabled, while AI is off (P1). *@
+    @if (Model.Facts is { IsAvailable: true } facts)
+    {
+        <FactsPanel Model="facts" />
+    }
+</div>
+
+@code {
+    private Stream? _stream;
+    private string? _openKey;
+    private long? _openMessage;
+    private bool _loaded;
+    private bool _show;
+    private long? _showMessage;
+    private bool _factsOpen;
+
+    [Parameter] public string? Key { get; set; }
+
+    [SupplyParameterFromQuery(Name = "message")] public long? Message { get; set; }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+
+        Model.StreamReloaded += OnReloaded;
+        Model.MessageRevealed += OnRevealed;
+
+        if (Model.Facts is { } facts)
+        {
+            Follow(facts);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+
+        _loaded = true;
+
+        await GoAsync();
+    }
+
+    protected override Task OnParametersSetAsync() => _loaded ? GoAsync() : Task.CompletedTask;
+
+    /// <summary>Opens whatever the address asks for, when that is not what is open already.</summary>
+    private async Task GoAsync()
+    {
+        if (Key is null || (Key == _openKey && Message == _openMessage))
+        {
+            return;
+        }
+
+        (_openKey, _openMessage, _factsOpen) = (Key, Message, false);
+
+        var person = Find();
+
+        if (person is null && Model.PersonFilter is not null)
+        {
+            // Somebody the filter has hidden is still somewhere to go, so the filter gives way.
+            Model.PersonFilter = null;
+            await Model.RefreshAsync();
+
+            person = Find();
+        }
+
+        if (person is null)
+        {
+            Navigation.NavigateTo("/conversations", replace: true);
+        }
+        else if (Message is { } message)
+        {
+            await Model.RevealAsync(person.Id, message);
+        }
+        else
+        {
+            Model.SelectedPerson = person;
+        }
+
+        PersonRow? Find() => Model.People.FirstOrDefault(p => PageKey.Of(p.Id) == Key);
+    }
+
+    private async Task PageAsync(CommunityToolkit.Mvvm.Input.IAsyncRelayCommand load)
+    {
+        await load.ExecuteAsync(null);
+
+        // Drawn before the script is told the page has arrived, so it measures the page that did.
+        StateHasChanged();
+    }
+
+    private void OnReloaded(object? sender, EventArgs e)
+    {
+        (_show, _showMessage) = (true, null);
+        Redraw();
+    }
+
+    /// <summary>
+    /// A search result, a diary sentence or a fact was opened here.
+    /// </summary>
+    /// <remarks>
+    /// A fact can be read from a line in somebody else's conversation, which moves the page there
+    /// without the address having asked, so the address is brought along.
+    /// </remarks>
+    private void OnRevealed(object? sender, long messageId)
+    {
+        (_show, _showMessage) = (true, messageId);
+
+        if (Model.SelectedPerson is { } person)
+        {
+            (_openKey, _openMessage) = (PageKey.Of(person.Id), messageId);
+
+            if (Key != _openKey || Message != messageId)
+            {
+                _factsOpen = false;
+                Navigation.NavigateTo(PageKey.Conversation(person.Id, messageId));
+            }
+        }
+
+        Redraw();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_show && _stream is not null)
+        {
+            _show = false;
+            _stream.Show(_showMessage);
+            StateHasChanged();
+        }
+
+        if (await Files.LoadAsync(Model.Items.OfType<MessageItem>().Where(m => m.Row.MediaCount > 0).Select(m => m.Row.Id)))
+        {
+            StateHasChanged();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        Model.StreamReloaded -= OnReloaded;
+        Model.MessageRevealed -= OnRevealed;
+
+        base.Dispose(disposing);
+    }
+}

@@ -8,8 +8,10 @@
     <Project Path="src/Archive.Import/Archive.Import.csproj" />
     <Project Path="src/Archive.Logging/Archive.Logging.csproj" />
     <Project Path="src/Archive.Media/Archive.Media.csproj" />
+    <Project Path="src/Archive.Presentation/Archive.Presentation.csproj" />
     <Project Path="src/Archive.Sync/Archive.Sync.csproj" />
     <Project Path="src/Archive.Ui/Archive.Ui.csproj" />
+    <Project Path="src/Archive.Web/Archive.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Archive.Ai.Tests/Archive.Ai.Tests.csproj" />
@@ -19,5 +21,6 @@
     <Project Path="tests/Archive.Media.Tests/Archive.Media.Tests.csproj" />
     <Project Path="tests/Archive.Sync.Tests/Archive.Sync.Tests.csproj" />
     <Project Path="tests/Archive.Ui.Tests/Archive.Ui.Tests.csproj" />
+    <Project Path="tests/Archive.Web.Tests/Archive.Web.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,13 @@
+<section class="section @Class">
+    @if (Title is not null)
+    {
+        <h2>@Title</h2>
+    }
+    @ChildContent
+</section>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

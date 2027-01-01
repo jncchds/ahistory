@@ -1,6 +1,5 @@
 using Archive.Import.Synthetic;
-using Archive.Ui.Services;
-using Archive.Ui.ViewModels;
+using Archive.Presentation;
 
 namespace Archive.Ui.Tests;
 

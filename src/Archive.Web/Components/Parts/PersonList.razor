@@ -1,0 +1,18 @@
+<div class="rows">
+    <Virtualize Items="People" ItemSize="56" Context="person">
+        <a class="row @(person.Id == SelectedId ? "selected" : null)" href="@(Address + "/" + PageKey.Of(person.Id))" @key="person.Id">
+            <Avatar Name="@person.DisplayName" />
+            <span class="row-text">
+                <span class="row-title"><span class="clip">@person.DisplayName</span>@if (person.IsOwner) { <span class="tag">you</span> }</span>
+                <span class="faint clip">@(Describe?.Invoke(person) ?? person.MessageCount.ToString("N0") + " messages")</span>
+            </span>
+        </a>
+    </Virtualize>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ICollection<PersonRow> People { get; set; } = [];
+    [Parameter] public string? SelectedId { get; set; }
+    [Parameter, EditorRequired] public string Address { get; set; } = string.Empty;
+    [Parameter] public Func<PersonRow, string>? Describe { get; set; }
+}

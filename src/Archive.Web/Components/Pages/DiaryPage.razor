@@ -1,0 +1,119 @@
+@page "/diary/{Key?}"
+@inherits TabPage<DiaryViewModel>
+<PageTitle>Diary · ahistory</PageTitle>
+@* P1: switched off, there is no diary — not an empty one explaining what is missing. *@
+@if (!Model.IsAvailable)
+{
+    <NotFound />
+}
+else
+{
+    <div class="split @(Key is null ? null : "open")">
+        <section class="list" aria-label="People">
+            <FilterBox Placeholder="Filter people" Value="@Model.PersonFilter" ValueChanged="value => Model.PersonFilter = value" />
+            <PersonList People="Model.People" SelectedId="@Model.SelectedPerson?.Id" Address="/diary" />
+        </section>
+        <section class="reading scrolls">
+            <div class="page diary">
+                <a class="back" href="/diary" aria-label="Back to people">‹ People</a>
+                <h1>@Model.SelectedPerson?.DisplayName</h1>
+                <p class="faint">Written by a language model from the facts read out of these conversations. Every sentence opens the message it rests on — check the ones that matter.</p>
+                <Problem Text="@Model.Error" />
+                @if (Model.IsEmpty)
+                {
+                    <p class="subtle">@Model.EmptyText</p>
+                }
+                @foreach (var block in Model.Blocks)
+                {
+                    switch (block)
+                    {
+                        case DiaryProfileBlock profile:
+                            <section class="card" @key="block"><h2>Portrait</h2><p class="faint">@profile.Note</p>@Sentences(profile.Sentences)</section>
+                            break;
+                        case DiaryYearBlock year:
+                            <section @key="block"><h2 class="year">@year.Title</h2>@Sentences(year.Summary)</section>
+                            break;
+                        case DiaryQuietBlock quiet:
+                            <div class="silence" @key="block"><span>@quiet.Text</span></div>
+                            break;
+                        case DiaryMonthBlock month:
+                            <section class="month @(month.HasEntry ? null : "bare")" @key="block">
+                                <h3>@month.Title <span class="faint">@month.Activity</span>
+                                    @if (month.IsRevised)
+                                    {
+                                        <button type="button" class="link" @onclick="() => month.TogglePreviousCommand.Execute(null)">@month.RevisedLabel</button>
+                                    }
+                                    <span class="faint">@month.Note</span>
+                                </h3>
+                                @Sentences(month.Sentences)
+                                @if (month.ShowsPrevious)
+                                {
+                                    <div class="context"><p class="faint">earlier version</p>@Sentences(month.Previous)</div>
+                                }
+                            </section>
+                            break;
+                    }
+                }
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    private string? _openKey;
+    private bool _loaded;
+
+    [Parameter] public string? Key { get; set; }
+
+    private RenderFragment Sentences(IReadOnlyList<DiarySentenceItem> sentences) => @<text>
+        @foreach (var sentence in sentences)
+        {
+            <p class="sentence" @key="sentence"><span dir="auto">@sentence.Text</span>
+                @if (sentence.CanOpen)
+                {
+                    <button type="button" class="link" @onclick="() => sentence.OpenCommand.Execute(null)">source</button>
+                }
+            </p>
+        }
+    </text>;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Model.OpenInConversationRequested += Open;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+
+        _loaded = true;
+        Go();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_loaded)
+        {
+            Go();
+        }
+    }
+
+    private void Go()
+    {
+        if (Key is not null && Key != _openKey)
+        {
+            _openKey = Key;
+            Model.SelectedPerson = Model.People.FirstOrDefault(p => PageKey.Of(p.Id) == Key) ?? Model.SelectedPerson;
+        }
+    }
+
+    private void Open(object? sender, ConversationTarget target) =>
+        Navigation.NavigateTo(PageKey.Conversation(target.PersonId, target.MessageId));
+
+    protected override void Dispose(bool disposing)
+    {
+        Model.OpenInConversationRequested -= Open;
+        base.Dispose(disposing);
+    }
+}

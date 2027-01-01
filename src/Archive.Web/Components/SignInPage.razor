@@ -1,0 +1,34 @@
+@* Drawn by the server alone, with no live connection: nothing of the archive is running yet, and
+   the page does not say whose it is. *@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <script src="/theme.js"></script>
+    <title>Sign in · ahistory</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app.css" />
+</head>
+<body class="sign-in">
+    <form method="post" action="/sign-in">
+        <AntiforgeryToken />
+        <div class="brand">
+            <img src="/favicon.svg" alt="" width="36" height="36" />
+            <div><h1>ahistory</h1><p class="subtle">Enter the password to continue.</p></div>
+        </div>
+        <input id="password" name="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required autofocus />
+        @if (Refused)
+        {
+            <p class="error" role="alert">That is not the password.</p>
+        }
+        <button class="accent" type="submit">Sign in</button>
+    </form>
+</body>
+</html>
+
+@code {
+    [Parameter] public bool Refused { get; set; }
+}

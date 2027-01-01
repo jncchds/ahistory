@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <script src="/theme.js"></script>
+    <title>Sign out · ahistory</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app.css" />
+</head>
+<body class="sign-in">
+    <form method="post" action="/sign-out">
+        <AntiforgeryToken />
+        <h1>Sign out?</h1>
+        <p class="subtle">Only on this device. To sign every device out, change the password on the server.</p>
+        <button class="accent" type="submit">Sign out</button>
+        <a href="/">Back to the archive</a>
+    </form>
+</body>
+</html>

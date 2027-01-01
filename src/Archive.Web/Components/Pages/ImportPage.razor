@@ -1,0 +1,191 @@
+@page "/import"
+@inherits SharedPage<ImportViewModel>
+@inject ImportFolders Folders
+<PageTitle>Import · ahistory</PageTitle>
+<SharedView>
+<div class="page">
+    <Heading Title="Import">Put an exported folder on the server, then choose it here. Which platform it came from is worked out for you — Telegram exports must be JSON, not HTML.</Heading>
+    <div class="columns">
+    <Section Title="An export">
+
+    @if (!Folders.IsAvailable)
+    {
+        <p class="notice">There is no folder to import from. Set <code>AHISTORY_Web__ImportRoot</code> on the server to the folder your exports are put in.</p>
+    }
+    else
+    {
+        <div class="card folders">
+            <div class="crumbs">
+                <button type="button" class="link" disabled="@(_at.Length == 0)" @onclick="Up">‹ up</button>
+                <code>@Folders.Root@(_at.Length == 0 ? "" : "/" + _at)</code>
+            </div>
+            @if (_inside.Count == 0)
+            {
+                <p class="faint">No folders in here.</p>
+            }
+            <ul class="plain">
+                @foreach (var name in _inside)
+                {
+                    <li @key="name"><button type="button" class="link" @onclick="() => Enter(name)">▸ @name</button></li>
+                }
+            </ul>
+            <button type="button" class="accent" disabled="@Model.IsImporting" @onclick="ChooseAsync">Read this folder</button>
+        </div>
+    }
+
+    @if (Model.ExportFolder is { } chosen)
+    {
+        <p class="subtle">Chosen: <code>@chosen</code></p>
+    }
+
+    @if (Model.Preview is { } preview)
+    {
+        <p>Detected: <strong>@preview.PlatformName</strong> (@preview.FileCount.ToString("N0") file(s)).</p>
+        @if (preview.FormatNote is { } note)
+        {
+            <p class="subtle">@note</p>
+        }
+        @* A Takeout holds Hangouts and Google Chat together; importing one must not hide the other. *@
+        @if (Model.HasSeveralFormats)
+        {
+            <p>@preview.OtherFormatsNote</p>
+            <label>Read as
+                <select value="@Model.SelectedFormat?.Platform" @onchange="e => Do(() => Model.SelectedFormat = Model.Formats.FirstOrDefault(f => f.Platform == e.Value?.ToString()))">
+                    @foreach (var format in Model.Formats)
+                    {
+                        <option value="@format.Platform">@format.DisplayName</option>
+                    }
+                </select>
+            </label>
+        }
+
+        @* Which source this belongs to is a question, not a deduction (decisions.md D11). *@
+        <label>This export belongs to
+            <select value="@Model.SelectedSource?.Id" @onchange="e => Do(() => Model.SelectedSource = Model.SourceChoices.FirstOrDefault(s => s.Id == e.Value?.ToString()))">
+                @foreach (var source in Model.SourceChoices)
+                {
+                    <option value="@source.Id">@source.Display</option>
+                }
+            </select>
+        </label>
+        <p class="subtle">@preview.SuggestionReason</p>
+
+        @if (Model.ShowsAccountWarning)
+        {
+            <p class="notice">@Model.AccountWarning</p>
+        }
+        @* Asked rather than invented (D25). *@
+        @if (Model.AsksForAccount)
+        {
+            <label>Your account on this platform
+                <input list="accounts" placeholder="Leave blank if unsure" value="@Model.OwnerAccountId" @onchange="e => Do(() => Model.OwnerAccountId = e.Value?.ToString())" />
+            </label>
+            <datalist id="accounts">@foreach (var account in Model.AccountCandidates) { <option value="@account"></option> }</datalist>
+            <p class="subtle">@Model.AccountQuestion</p>
+        }
+
+        <div class="actions">
+            <button type="button" class="accent" disabled="@(!Model.CanImport)" @onclick="() => Do(() => Model.ImportCommand.ExecuteAsync(null))">Import</button>
+            @if (Model.CanWatchThisFolder)
+            {
+                <button type="button" disabled="@(!Model.CanImport)" @onclick="ImportAndWatch">Import and keep watching</button>
+            }
+        </div>
+    }
+
+    @if (Model.IsImporting)
+    {
+        <div class="card" role="status">
+            <progress></progress>
+            <p>@Model.MessagesSeen.ToString("N0") messages read</p>
+            <p class="subtle">@Model.ProgressText</p>
+            <p class="faint">This runs on the server. Close this page if you like; it carries on, and every device sees the same progress.</p>
+        </div>
+    }
+    <Problem Text="@Model.Error" />
+    @if (Model.Result is { } result)
+    {
+        <div class="card" role="status">
+            <strong>Done</strong>
+            <ul class="plain subtle">
+                <li>@result.MessagesSeen.ToString("N0") messages read</li>
+                <li>@result.MessagesInserted.ToString("N0") added</li>
+                <li>@result.MessagesSkipped.ToString("N0") already present</li>
+                <li>@result.MessagesRevised.ToString("N0") edited since the last export</li>
+                <li>@result.MediaStored.ToString("N0") media files stored</li>
+                <li>@result.MediaMissing.ToString("N0") attachments not included in the export</li>
+            </ul>
+        </div>
+    }
+
+    </Section>
+
+    <Section Title="Kept in sync">
+    <p class="subtle">These folders are read again whenever what is in them changes — a nightly SMS backup, a scheduled Takeout — for as long as the server runs.</p>
+    @foreach (var folder in Model.WatchedFolders)
+    {
+        <div class="card account" @key="folder.Path">
+            <span class="row-text"><span class="clip">@folder.Path</span>@if (folder.Platform is { } platform) { <span class="faint">read as @platform</span> }</span>
+            <button type="button" class="small" @onclick="() => Do(() => Model.UnwatchCommand.Execute(folder))">Stop</button>
+        </div>
+    }
+    @if (Model.HasWatchedFolders)
+    {
+        <button type="button" disabled="@Model.IsCheckingWatched" @onclick="() => Do(() => Model.CheckWatchedCommand.ExecuteAsync(null))">Check now</button>
+    }
+    else
+    {
+        <p class="faint">Nothing is being watched yet.</p>
+    }
+    @if (Model.IsCheckingWatched)
+    {
+        <progress></progress>
+    }
+    <p class="subtle">@Model.WatchStatus</p>
+    </Section>
+    </div>
+</div>
+</SharedView>
+
+@code {
+    private string _at = string.Empty;
+    private IReadOnlyList<string> _inside = [];
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Go(string.Empty);
+    }
+
+    private void Enter(string name) => Go(_at.Length == 0 ? name : _at + "/" + name);
+
+    private void Up() => Go(_at.Contains('/') ? _at[.._at.LastIndexOf('/')] : string.Empty);
+
+    private void Go(string to)
+    {
+        if (Folders.Inside(to) is { } inside)
+        {
+            (_at, _inside) = (to, inside);
+        }
+    }
+
+    private Task ChooseAsync() => Folders.Resolve(_at) is { } folder
+        ? Do(() =>
+        {
+            Model.ExportFolder = folder;
+
+            return Model.LoadPreviewAsync();
+        })
+        : Task.CompletedTask;
+
+    private Task ImportAndWatch() => Do(async () =>
+    {
+        await Model.ImportCommand.ExecuteAsync(null);
+
+        // A folder that could not be read once would fail the same way every night.
+        if (Model.Error is null)
+        {
+            Model.WatchCommand.Execute(null);
+        }
+    });
+}

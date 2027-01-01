@@ -1,4 +1,4 @@
-using System.Globalization;
+using Archive.Presentation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -26,9 +26,6 @@ public sealed class Avatar : TemplatedControl
     public static readonly StyledProperty<IBrush?> CircleBrushProperty =
         AvaloniaProperty.Register<Avatar, IBrush?>(nameof(CircleBrush));
 
-    /// <summary>How many avatar colours the palette defines.</summary>
-    private const int Palette = 7;
-
     static Avatar() =>
         DisplayNameProperty.Changed.AddClassHandler<Avatar>((avatar, _) => avatar.Rebuild());
 
@@ -54,78 +51,14 @@ public sealed class Avatar : TemplatedControl
     {
         var name = DisplayName;
 
-        Initials = InitialsOf(name);
+        Initials = AvatarLook.InitialsOf(name);
         CircleBrush = BrushFor(name);
-    }
-
-    /// <summary>
-    /// One or two letters from a name.
-    /// </summary>
-    /// <remarks>
-    /// Works on the first character of each of the first two words, whatever script they are in —
-    /// Cyrillic names are as common in this archive as Latin ones, and anything that assumed
-    /// ASCII would render half the contact list blank.
-    /// </remarks>
-    internal static string InitialsOf(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return "?";
-        }
-
-        var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var letters = new List<string>(2);
-
-        foreach (var word in words)
-        {
-            // The first *text element*, not the first char: an emoji or a combining pair is one
-            // visible character made of several.
-            var enumerator = StringInfo.GetTextElementEnumerator(word);
-
-            if (enumerator.MoveNext() && enumerator.GetTextElement() is { Length: > 0 } element)
-            {
-                letters.Add(element.ToUpperInvariant());
-            }
-
-            if (letters.Count == 2)
-            {
-                break;
-            }
-        }
-
-        return letters.Count > 0 ? string.Concat(letters) : "?";
     }
 
     private IBrush? BrushFor(string? name)
     {
-        var index = StableIndex(name);
+        var index = AvatarLook.ColourOf(name);
 
         return this.FindResource($"Avatar{index}") as IBrush;
-    }
-
-    /// <summary>
-    /// A palette slot for a name, stable across runs.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="string.GetHashCode()"/> is randomized per process, so using it would give
-    /// someone a different colour every launch. This is a plain sum, which is a poor hash and
-    /// exactly the right one: it only has to spread names across seven buckets, and it has to do
-    /// it the same way tomorrow.
-    /// </remarks>
-    internal static int StableIndex(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return 0;
-        }
-
-        var total = 0;
-
-        foreach (var c in name)
-        {
-            total = (total + c) % Palette;
-        }
-
-        return total;
     }
 }

@@ -1,0 +1,46 @@
+@inherits Drawn
+<aside class="facts" aria-label="What is known">
+    <h2>What is known</h2>
+    <p class="faint">@Model.CoverageLine</p>
+    @if (Model.CanExclude)
+    {
+        <button type="button" class="small" @onclick="() => Model.ToggleExclusionCommand.ExecuteAsync(null)">@Model.ExclusionLabel</button>
+    }
+    @* "Not read yet" and "nothing worth recording" look identical without this line. *@
+    @if (Model.IsEmpty)
+    {
+        <p class="subtle">@Model.EmptyText</p>
+    }
+    <Problem Text="@Model.Error" />
+    @foreach (var fact in Model.Facts)
+    {
+        <div class="card" @key="fact">
+            @if (fact.IsEditing)
+            {
+                <textarea rows="3" aria-label="The fact, in a sentence" @bind="fact.EditClaim"></textarea>
+                <input aria-label="The value" @bind="fact.EditObject" />
+                <div class="actions">
+                    <button type="button" class="small accent" @onclick="() => fact.SaveEditCommand.ExecuteAsync(null)">save</button>
+                    <button type="button" class="small" @onclick="() => fact.CancelEditCommand.Execute(null)">cancel</button>
+                </div>
+            }
+            else
+            {
+                <p dir="auto">@fact.Claim</p>
+                <p class="faint">@fact.Detail</p>
+                @* The source first: reading the message is how a fact gets checked. *@
+                <div class="actions">
+                    <button type="button" class="small" disabled="@(!fact.CanOpen)" @onclick="() => fact.OpenCommand.Execute(null)">source</button>
+                    <button type="button" class="small" @onclick="() => fact.BeginEditCommand.Execute(null)">edit</button>
+                    <button type="button" class="small" @onclick="() => fact.DeleteCommand.ExecuteAsync(null)">remove</button>
+                </div>
+            }
+        </div>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public FactsPanelViewModel Model { get; set; } = null!;
+
+    protected override void OnInitialized() => Follow(Model);
+}

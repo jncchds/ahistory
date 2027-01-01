@@ -1,0 +1,95 @@
+@page "/search"
+@inherits TabPage<SearchViewModel>
+<PageTitle>Search · ahistory</PageTitle>
+<div class="page">
+    <Heading Title="Search" />
+    @* What was searched for stays out of the address, which a browser keeps and a proxy logs (P6). *@
+    <form class="search section" @onsubmit="() => Model.RunCommand.ExecuteAsync(null)">
+        <input type="search" placeholder="Search every message" aria-label="Search every message" @bind="Model.Query" @bind:event="oninput" />
+        @if (Model.CanSearchByMeaning)
+        {
+            <label class="check"><input type="checkbox" @bind="Model.SearchByMeaning" /> by meaning too</label>
+        }
+        <select aria-label="Whose messages" value="@(Model.SelectedPerson?.Id ?? "")" @onchange="Choose">
+            @foreach (var person in Model.People)
+            {
+                <option value="@(person.Id ?? "")">@person.Display</option>
+            }
+        </select>
+        <button type="submit" class="accent">Search</button>
+    </form>
+
+    <Problem Text="@Model.Error" />
+    @if (Model.IsTruncated)
+    {
+        <p class="subtle">@Model.ResultSummary</p>
+    }
+    @if (Model.FoundNothing)
+    {
+        <p class="empty">@Model.EmptyHint</p>
+    }
+
+    @if (Model.Results.Count > 0)
+    {
+    <ol class="plain results section">
+        @foreach (var hit in Model.Results)
+        {
+            var selected = ReferenceEquals(hit, Model.SelectedHit);
+            <li @key="hit" class="@(selected ? "selected" : null)">
+                <button type="button" class="hit" aria-expanded="@(selected ? "true" : "false")" @onclick="() => Model.SelectedHit = selected ? null : hit">
+                    <span class="hit-head">
+                        <strong>@hit.SenderName</strong>
+                        <span class="faint">@When(hit.SentAtUnix)</span>
+                        <span class="faint clip">@hit.ThreadTitle</span>
+                        @* §3: a message, a transcript and text read off a picture are three levels of trust. *@
+                        <span class="tag quiet">@hit.Provenance</span>
+                        @if (hit.FoundBy is { } how)
+                        {
+                            <span class="tag">@how</span>
+                        }
+                    </span>
+                    <span class="text" dir="auto">@foreach (var part in hit.Snippet) { if (part.IsMatch) { <mark>@part.Text</mark> } else { @part.Text } }</span>
+                </button>
+                @* §4: a matched line on its own is often nonsense, so the few around it come too. *@
+                @if (selected)
+                {
+                    <div class="around">
+                        @foreach (var row in Model.Preview)
+                        {
+                            <p class="@(row.IsHit ? "is-hit" : null)" @key="row.Row.Id"><span class="sender">@row.SenderLabel</span> <span class="faint">@row.Timestamp</span><br /><span class="text three-lines" dir="auto">@row.Text</span></p>
+                        }
+                        <button type="button" class="accent" @onclick="() => Model.OpenInConversationCommand.ExecuteAsync(null)">Open in Conversations</button>
+                    </div>
+                }
+            </li>
+        }
+    </ol>
+    }
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Model.OpenInConversationRequested += Open;
+    }
+
+    private void Choose(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+
+        Model.SelectedPerson = Model.People.FirstOrDefault(p => (p.Id ?? string.Empty) == id);
+    }
+
+    private void Open(object? sender, ConversationTarget target) =>
+        Navigation.NavigateTo(PageKey.Conversation(target.PersonId, target.MessageId));
+
+    private static string When(long unix) =>
+        DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime.ToString("d MMM yyyy, HH:mm");
+
+    protected override void Dispose(bool disposing)
+    {
+        Model.OpenInConversationRequested -= Open;
+        base.Dispose(disposing);
+    }
+}

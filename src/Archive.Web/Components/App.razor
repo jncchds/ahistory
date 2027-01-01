@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    @* Before anything with a relative address, which is read against it. *@
+    <base href="/" />
+    <script src="@Assets["theme.js"]"></script>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <HeadOutlet @rendermode="Live" />
+</head>
+<body>
+    <Routes @rendermode="Live" />
+
+    <div id="components-reconnect-modal" class="connection">
+        <p class="trying">Reconnecting to the server…</p>
+        <p class="gone">The server cannot be reached. <button id="retry" type="button">Try again</button></p>
+    </div>
+
+    <script src="_framework/blazor.web.js"></script>
+    <script src="@Assets["app.js"]" type="module"></script>
+</body>
+</html>
+
+@code {
+    // Not drawn on the server first: a page drawn twice would run every query twice, and there is
+    // no search engine here to do it for.
+    private static readonly Microsoft.AspNetCore.Components.Web.InteractiveServerRenderMode Live = new(prerender: false);
+}

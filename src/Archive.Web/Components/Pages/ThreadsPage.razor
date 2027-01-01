@@ -1,0 +1,174 @@
+@page "/threads/{Key?}"
+@inherits TabPage<ThreadsViewModel>
+@inject AttachmentLookup Files
+<PageTitle>Threads · ahistory</PageTitle>
+<div class="split @(Key is null ? null : "open")">
+    <section class="list" aria-label="Threads">
+        <FilterBox Placeholder="Filter conversations" Value="@Model.ThreadFilter" ValueChanged="value => Model.ThreadFilter = value" />
+        <div class="rows">
+            <Virtualize Items="Model.Threads" ItemSize="70" Context="thread">
+                <a class="row tall @(thread.Id == Model.SelectedThread?.Id ? "selected" : null)" href="@("/threads/" + PageKey.Of(thread.Id))" @key="thread.Id">
+                    <Avatar Name="@thread.DisplayTitle" />
+                    <span class="row-text">
+                        <span class="row-title"><span class="clip">@thread.DisplayTitle</span></span>
+                        <span class="faint clip">@thread.KindLabel · @thread.MessageCount.ToString("N0") messages</span>
+                        @if (thread.IsGroup)
+                        {
+                            <span class="faint clip">@thread.ParticipantPreview</span>
+                        }
+                    </span>
+                </a>
+            </Virtualize>
+        </div>
+    </section>
+
+    <section class="reading">
+        @if (Model.SelectedThread is { } selected)
+        {
+            <header>
+                <a class="back" href="/threads" aria-label="Back to threads">‹</a>
+                <Avatar Name="@selected.DisplayTitle" />
+                <div class="row-text">
+                    <strong class="clip">@selected.DisplayTitle</strong>
+                    <span class="faint">@selected.KindLabel · @selected.MessageCount.ToString("N0") messages</span>
+                </div>
+                @if (Model.CanExcludeThread)
+                {
+                    <button type="button" class="small" @onclick="() => Model.ToggleThreadExclusionCommand.ExecuteAsync(null)">@Model.ThreadExclusionLabel</button>
+                }
+            </header>
+            @if (selected.IsGroup)
+            {
+                <details class="roster">
+                    <summary>@Model.Participants.Count participants</summary>
+                    <ul class="plain">
+                        @foreach (var member in Model.Participants)
+                        {
+                            <li @key="member.IdentityId">
+                                <Avatar Name="@member.DisplayName" Size="tiny" />
+                                <span class="row-text">
+                                    <span class="row-title"><span class="clip">@member.DisplayName</span>@if (member.IsOwner) { <span class="tag">you</span> }</span>
+                                    @* Two accounts of one human meet in a group, which is when to merge them (§1). *@
+                                    <span class="faint clip">@member.PersonName · @member.MessageCount.ToString("N0") here</span>
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+        }
+        <Problem Text="@Model.Error" />
+        <Stream @ref="_stream" HasMore="Model.HasMore" LoadOlder="OlderAsync">
+            @foreach (var item in Model.Messages)
+            {
+                <article class="line @(item.IsOutgoing ? "mine" : null)" data-id="@item.Row.Id" @key="item.Row.Id">
+                    @if (NamesSenders && !item.IsOutgoing)
+                    {
+                        <span class="beside">@if (item.ShowsAvatar) { <Avatar Name="@item.Row.SenderLabel" Size="tiny" /> }</span>
+                    }
+                    <div class="bubble @(item.IsOutgoing ? "outgoing" : null)">
+                        @if (item.ShowsSender)
+                        {
+                            <span class="sender">@item.Row.SenderLabel</span>
+                        }
+                        @* §2: a service message is an event, not something anyone said. *@
+                        @if (item.IsService)
+                        {
+                            <span class="tag">@item.Row.ServiceAction</span>
+                        }
+                        @if (!string.IsNullOrEmpty(item.Row.Plaintext))
+                        {
+                            <p class="text" dir="auto">@item.Row.Plaintext</p>
+                        }
+                        @if (item.Row.MediaCount > 0)
+                        {
+                            <Attachments Items="Files.For(item.Row.Id)" Count="item.Row.MediaCount" />
+                        }
+                        @if (item.IsDeletedOnPlatform)
+                        {
+                            <span class="deleted">@item.DeletedLabel</span>
+                        }
+                        <footer><time class="faint">@item.Timestamp</time></footer>
+                    </div>
+                </article>
+            }
+        </Stream>
+    </section>
+</div>
+
+@code {
+    private Stream? _stream;
+    private string? _openKey;
+    private string? _shownThread;
+    private bool _loaded;
+
+    [Parameter] public string? Key { get; set; }
+
+    private bool NamesSenders => Model.SelectedThread is { } t && (t.IsGroup || t.ParticipantCount > 2);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+
+        _loaded = true;
+
+        await GoAsync();
+    }
+
+    protected override Task OnParametersSetAsync() => _loaded ? GoAsync() : Task.CompletedTask;
+
+    private async Task GoAsync()
+    {
+        if (Key is null || Key == _openKey)
+        {
+            return;
+        }
+
+        _openKey = Key;
+
+        var thread = Find();
+
+        if (thread is null && Model.ThreadFilter is not null)
+        {
+            Model.ThreadFilter = null;
+            await Model.RefreshAsync();
+
+            thread = Find();
+        }
+
+        if (thread is null)
+        {
+            Navigation.NavigateTo("/threads", replace: true);
+        }
+        else
+        {
+            Model.SelectedThread = thread;
+        }
+
+        ThreadRow? Find() => Model.Threads.FirstOrDefault(t => PageKey.Of(t.Id) == Key);
+    }
+
+    private async Task OlderAsync()
+    {
+        await Model.LoadMoreCommand.ExecuteAsync(null);
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // A conversation opens on what was said last. Once its messages are here, not when it is
+        // chosen: there is no end to go to until then.
+        if (Model.Messages.Count > 0 && Model.SelectedThread?.Id is { } id && id != _shownThread
+            && Model.Messages[0].Row.ThreadId == id && _stream is not null)
+        {
+            _shownThread = id;
+            _stream.Show(null);
+            StateHasChanged();
+        }
+
+        if (await Files.LoadAsync(Model.Messages.Where(m => m.Row.MediaCount > 0).Select(m => m.Row.Id)))
+        {
+            StateHasChanged();
+        }
+    }
+}

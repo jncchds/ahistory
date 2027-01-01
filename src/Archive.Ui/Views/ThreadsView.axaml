@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="clr-namespace:Archive.Ui.ViewModels"
+             xmlns:vm="clr-namespace:Archive.Presentation;assembly=Archive.Presentation"
+             xmlns:views="clr-namespace:Archive.Ui.Views"
              xmlns:controls="clr-namespace:Archive.Ui.Controls"
              xmlns:data="clr-namespace:Archive.Data;assembly=Archive.Data"
              x:Class="Archive.Ui.Views.ThreadsView"
@@ -15,7 +16,7 @@
         same side — so the first message of each person's run gets their avatar and name, coloured
         from the name so the same person is the same colour every time.
       -->
-      <Grid Margin="0,1" HorizontalAlignment="{Binding Alignment}" MaxWidth="620"
+      <Grid Margin="0,1" HorizontalAlignment="{Binding IsOutgoing, Converter={x:Static views:SpeakerAlignment.Instance}}" MaxWidth="620"
             ColumnDefinitions="Auto,8,*">
 
         <!-- Held open even when the avatar is hidden, so a run stays aligned under its label. -->

@@ -1,0 +1,43 @@
+@inherits Drawn
+@inject OpenSave Save
+@inject SharedThread Shared
+<PageTitle>Upgrade · ahistory</PageTitle>
+@if (_model is { } upgrade)
+{
+    <div class="page">
+        <Heading Title="Upgrade this save?">@upgrade.Summary</Heading>
+        <p class="subtle"><code>@upgrade.SavePath</code></p>
+        <div class="card">
+            <p class="faint">Changes to apply</p>
+            <ul class="plain">@foreach (var change in upgrade.Pending) { <li><code>@change</code></li> }</ul>
+        </div>
+        <label class="check"><input type="checkbox" checked="@upgrade.BackUpFirst" disabled="@upgrade.IsBusy" @onchange="e => upgrade.BackUpFirst = e.Value is true" /> Copy the save first (recommended)</label>
+        @if (upgrade.BackUpFirst)
+        {
+            <p class="faint"><code>@upgrade.BackupPath</code></p>
+        }
+        <p class="subtle">Upgrading cannot be undone. Your messages and media are not changed — only the structure of the database around them.</p>
+        <Problem Text="@upgrade.Error" />
+        @* The command refuses to run twice at once, so a second device pressing it changes nothing. *@
+        <button type="button" class="accent" disabled="@upgrade.IsBusy" @onclick="() => Shared.InvokeAsync(() => upgrade.UpgradeCommand.ExecuteAsync(null))">Upgrade</button>
+        @if (upgrade.IsBusy)
+        {
+            <progress></progress>
+            <p class="subtle">Working — this can take a while on a large archive.</p>
+        }
+    </div>
+}
+
+@code {
+    private UpgradeViewModel? _model;
+
+    protected override void OnInitialized()
+    {
+        _model = Save.Upgrade;
+
+        if (_model is not null)
+        {
+            Follow(_model);
+        }
+    }
+}

@@ -1,0 +1,38 @@
+@implements IDisposable
+@* Waits for a pause in the typing: each letter would otherwise be a query of its own, and over a
+   network their answers need not come back in the order they were asked. *@
+<input type="search" class="filter" placeholder="@Placeholder" aria-label="@Placeholder" value="@Value" @oninput="OnInput" />
+
+@code {
+    private CancellationTokenSource? _typing;
+
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public string Placeholder { get; set; } = string.Empty;
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        _typing?.Cancel();
+        _typing?.Dispose();
+        var typing = _typing = new CancellationTokenSource();
+
+        Value = e.Value?.ToString();
+
+        try
+        {
+            await Task.Delay(250, typing.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await ValueChanged.InvokeAsync(string.IsNullOrWhiteSpace(Value) ? null : Value);
+    }
+
+    public void Dispose()
+    {
+        _typing?.Cancel();
+        _typing?.Dispose();
+    }
+}
