@@ -75,11 +75,13 @@ public sealed class SyncSettings
 /// so a scheduled re-import never has to ask again.
 /// </param>
 /// <param name="OwnerAccountId">Which account is the user's, for the formats that do not say (D25).</param>
+/// <param name="LeaveFiles">Leave its attachments in the folder rather than copying them (D40).</param>
 public sealed record WatchedFolder(
     string Path,
     string? Platform = null,
     string? SourceId = null,
-    string? OwnerAccountId = null);
+    string? OwnerAccountId = null,
+    bool LeaveFiles = false);
 
 /// <summary>The Telegram connection, as this machine has it configured.</summary>
 /// <remarks>
@@ -101,6 +103,12 @@ public sealed class TelegramSettings
 
     /// <summary>Whether to keep listening for new messages while the app is open.</summary>
     public bool Live { get; set; }
+
+    /// <summary>
+    /// Leave every file on Telegram and fetch one when it is opened (decisions.md D40). Overrides
+    /// the choices below, which say what is downloaded along with the messages.
+    /// </summary>
+    public bool LeaveFiles { get; set; }
 
     public bool DownloadPhotos { get; set; } = true;
 

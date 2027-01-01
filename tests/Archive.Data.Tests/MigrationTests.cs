@@ -42,6 +42,7 @@ public sealed class MigrationTests
         ["009_ai_complete.sql"] = "99bd5aedf4d9d8dbe028962f03ddca706c45f65edf6b835cf34056cb8ecbeba4",
         ["010_sync.sql"] = "e0ed0a922af101cd08ed8b902b200b99183c3ae71285174178eea0ff458f3ca2",
         ["011_refill_lost_facts.sql"] = "27bf0ec5545b89b88f71b1d03e4575b25f2b91ba11ea2cb2cd9db629a7cae947",
+        ["012_external_media.sql"] = "7eab14509385d9a20f2c03316eedce094225575c782043b21e4556a56610ae4a",
     };
 
     /// <summary>
@@ -204,6 +205,9 @@ public sealed class MigrationTests
             DROP INDEX ix_fact_merged;
             DROP INDEX ix_artifact_media;
             ALTER TABLE fact DROP COLUMN merged_into;
+            DROP TABLE media_location;
+            ALTER TABLE message_media DROP COLUMN expected_kind;
+            ALTER TABLE message_media DROP COLUMN expected_bytes;
             DROP TABLE message_deletion;
             DROP TABLE sync_state;
             DROP INDEX ix_sync_chat_decision;
@@ -212,7 +216,7 @@ public sealed class MigrationTests
             WHERE name IN ('003_search.sql', '004_provenance.sql', '005_merge_suggestions.sql',
                            '006_ai_interaction.sql', '007_ai_jobs.sql',
                            '008_facts.sql', '009_ai_complete.sql', '010_sync.sql',
-                           '011_refill_lost_facts.sql');
+                           '011_refill_lost_facts.sql', '012_external_media.sql');
             """);
     }
 
@@ -232,7 +236,7 @@ public sealed class MigrationTests
         Assert.True(status.CanUpgrade);
         Assert.Equal(["003_search.sql", "004_provenance.sql", "005_merge_suggestions.sql", "006_ai_interaction.sql",
              "007_ai_jobs.sql", "008_facts.sql", "009_ai_complete.sql", "010_sync.sql",
-             "011_refill_lost_facts.sql"], status.Pending);
+             "011_refill_lost_facts.sql", "012_external_media.sql"], status.Pending);
     }
 
     /// <summary>
@@ -252,7 +256,7 @@ public sealed class MigrationTests
 
         Assert.Equal(["003_search.sql", "004_provenance.sql", "005_merge_suggestions.sql", "006_ai_interaction.sql",
              "007_ai_jobs.sql", "008_facts.sql", "009_ai_complete.sql", "010_sync.sql",
-             "011_refill_lost_facts.sql"], error.Pending);
+             "011_refill_lost_facts.sql", "012_external_media.sql"], error.Pending);
         Assert.Equal(db.Database.DatabasePath, error.SavePath);
 
         // Still behind: asking must not be the same as doing.
@@ -270,7 +274,7 @@ public sealed class MigrationTests
 
         Assert.Equal(["003_search.sql", "004_provenance.sql", "005_merge_suggestions.sql", "006_ai_interaction.sql",
              "007_ai_jobs.sql", "008_facts.sql", "009_ai_complete.sql", "010_sync.sql",
-             "011_refill_lost_facts.sql"], applied);
+             "011_refill_lost_facts.sql", "012_external_media.sql"], applied);
         Assert.Equal(SchemaState.UpToDate, db.Database.Inspect().State);
 
         // The copy is a database in its own right, still standing where the save did.
@@ -412,7 +416,11 @@ public sealed class MigrationTests
                    ('extract', 'session', 's-kept', 'done', 1, 'm2|p1', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z'),
                    ('extract', 'session', 's-edited', 'done', 1, 'm3|p1', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
 
-            DELETE FROM schema_migration WHERE name = '011_refill_lost_facts.sql';
+            DROP TABLE media_location;
+            ALTER TABLE message_media DROP COLUMN expected_kind;
+            ALTER TABLE message_media DROP COLUMN expected_bytes;
+            DELETE FROM schema_migration
+            WHERE name IN ('011_refill_lost_facts.sql', '012_external_media.sql');
             """);
 
         db.Database.Upgrade(backupPath: null);

@@ -29,7 +29,13 @@ public static class ArchiveServices
 
         services.AddSingleton(options);
         services.AddSingleton(database);
-        services.AddSingleton<IMediaStore>(_ => new FileSystemMediaStore(options));
+
+        // One store for everything that reads a file, which also finds the ones an import was told
+        // to leave in its folder (D40). Where a folder is now is per machine, like sync.json.
+        services.AddSingleton(provider => new MediaFolders(provider.GetRequiredService<SyncSettingsStore>().Directory));
+        services.AddSingleton(provider => new ExternalMedia(
+            new FileSystemMediaStore(options), database, provider.GetRequiredService<MediaFolders>()));
+        services.AddSingleton<IMediaStore>(provider => provider.GetRequiredService<ExternalMedia>());
         services.AddSingleton<ArchiveQueries>();
         services.AddSingleton<IdentityMerger>();
         services.AddSingleton<MergeSuggestions>();

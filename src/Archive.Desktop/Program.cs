@@ -115,6 +115,7 @@ internal static class Program
         // itself shows the file.
         services.AddSingleton<IFileOpener, SystemFileOpener>();
         services.AddSingleton<MessageAttachments>();
+        services.AddSingleton<IAccountFiles>(provider => provider.GetRequiredService<ConnectionsViewModel>());
         services.AddSingleton<IUiThread, AvaloniaUiThread>();
 
         // Pages are singletons: they hold the reader's place — which conversation is open, how

@@ -97,7 +97,9 @@ logged once per import, because the user chose it and an import that cannot say 
 from is very hard to diagnose. Enforced by `LoggingPrivacyTests` against a real import.
 
 **P7 — The save is portable, the app is not.** A `.db` plus its media folder must open on
-Windows, Linux and macOS. No absolute paths in the database, no assumed path separator.
+Windows, Linux and macOS. No absolute paths in the database, no assumed path separator. The one
+exception is `import.source_path`. Files may be left outside a save only when the user asks for it
+(decisions.md D40); read files through `IMediaStore`, which finds both kinds.
 
 ---
 

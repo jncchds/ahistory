@@ -346,7 +346,15 @@ public sealed class ImportCommitter : IDisposable
     /// only when the message is actually new or its content changed, or for the one attachment
     /// the archive knows of and has no file for.
     /// </param>
-    public void Add(NormalizedMessage message, Func<int, StoredMedia?> resolveMedia)
+    /// <param name="refreshMedia">
+    /// Asked about a known attachment whose file was left outside the archive, with its position,
+    /// hash and extension. Returns where that same file is now, or that it was copied in; null when
+    /// nothing changed. Never asked in a self-contained save.
+    /// </param>
+    public void Add(
+        NormalizedMessage message,
+        Func<int, StoredMedia?> resolveMedia,
+        Func<int, string, string?, StoredMedia?>? refreshMedia = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(resolveMedia);
@@ -377,7 +385,7 @@ public sealed class ImportCommitter : IDisposable
             }
             else if (message.Media.Count > 0)
             {
-                FillMissingMedia(messageId.Id, message, resolveMedia);
+                FillMissingMedia(messageId.Id, message, resolveMedia, refreshMedia);
             }
         }
 
@@ -728,14 +736,28 @@ public sealed class ImportCommitter : IDisposable
     /// never replaced (P2), and an attachment still absent leaves its row exactly as it was (P3).
     /// </para>
     /// </remarks>
-    private void FillMissingMedia(long messageId, NormalizedMessage message, Func<int, StoredMedia?> resolve)
+    private void FillMissingMedia(
+        long messageId,
+        NormalizedMessage message,
+        Func<int, StoredMedia?> resolve,
+        Func<int, string, string?, StoredMedia?>? refresh)
     {
-        foreach (var ordinal in MissingOrdinals(messageId))
+        foreach (var (ordinal, hash, extension) in NotHeld(messageId))
         {
             // Nothing to look for when this export left it out as well. Resolving it would only
             // count the same omission again on every re-import.
             if (ordinal >= message.Media.Count || message.Media[ordinal].MissingReason is not null)
             {
+                continue;
+            }
+
+            if (hash is not null)
+            {
+                if (refresh?.Invoke(ordinal, hash, extension) is { } place)
+                {
+                    RecordPlace(place);
+                }
+
                 continue;
             }
 
@@ -747,21 +769,62 @@ public sealed class ImportCommitter : IDisposable
         }
     }
 
-    private List<int> MissingOrdinals(long messageId)
+    /// <summary>A message's attachments with no file, or with one that is outside the archive.</summary>
+    private List<(int Ordinal, string? Hash, string? Extension)> NotHeld(long messageId)
     {
-        using var command = NewCommand(
-            "SELECT ordinal FROM message_media WHERE message_id = $message AND media_hash IS NULL ORDER BY ordinal;");
+        using var command = NewCommand("""
+            SELECT mm.ordinal, mm.media_hash, me.extension
+            FROM message_media AS mm
+            LEFT JOIN media AS me ON me.hash = mm.media_hash
+            WHERE mm.message_id = $message
+              AND (mm.media_hash IS NULL
+                   OR EXISTS (SELECT 1 FROM media_location AS l WHERE l.media_hash = mm.media_hash))
+            ORDER BY mm.ordinal;
+            """);
         Bind(command, ("$message", messageId));
 
-        var ordinals = new List<int>();
+        var found = new List<(int, string?, string?)>();
         using var reader = command.ExecuteReader();
 
         while (reader.Read())
         {
-            ordinals.Add(reader.GetInt32(0));
+            found.Add((
+                reader.GetInt32(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2)));
         }
 
-        return ordinals;
+        return found;
+    }
+
+    /// <summary>
+    /// Keeps <c>media_location</c> true: a place for a file left outside, none for one that is held.
+    /// </summary>
+    private void RecordPlace(StoredMedia file)
+    {
+        if (file.Place is not { } place)
+        {
+            Execute("DELETE FROM media_location WHERE media_hash = $hash;", ("$hash", file.Hash));
+            return;
+        }
+
+        // One row per file and folder however often it is read: the old row names an earlier run of
+        // the same folder.
+        Execute("""
+            DELETE FROM media_location
+            WHERE media_hash = $hash AND path = $path
+              AND import_id IN (
+                  SELECT id FROM import
+                  WHERE source_path = (SELECT source_path FROM import WHERE id = $import));
+            """,
+            ("$hash", file.Hash), ("$path", place.Path), ("$import", _importId));
+
+        Execute("""
+            INSERT INTO media_location (media_hash, import_id, path, modified_unix_ms)
+            VALUES ($hash, $import, $path, $modified);
+            """,
+            ("$hash", file.Hash), ("$import", _importId),
+            ("$path", place.Path), ("$modified", place.ModifiedUnixMs));
     }
 
     private void InsertAttachment(long messageId, int ordinal, NormalizedMedia media, StoredMedia? file)
@@ -784,19 +847,23 @@ public sealed class ImportCommitter : IDisposable
                 ("$duration", media.DurationSeconds),
                 ("$import", _importId),
                 ("$now", _nowUtc));
+
+            RecordPlace(present);
         }
 
         // The update fires for one case only: a row that had no file, and now there is one. The path
         // moves with it, because it names where the stored file came from.
         Execute("""
             INSERT INTO message_media (message_id, ordinal, media_hash, export_path, original_filename,
-                                       missing_reason, sticker_emoji)
-            VALUES ($message, $ordinal, $hash, $path, $filename, $missing, $emoji)
+                                       missing_reason, sticker_emoji, expected_kind, expected_bytes)
+            VALUES ($message, $ordinal, $hash, $path, $filename, $missing, $emoji, $kind, $bytes)
             ON CONFLICT (message_id, ordinal) DO UPDATE SET
                 media_hash        = excluded.media_hash,
                 export_path       = excluded.export_path,
                 original_filename = coalesce(message_media.original_filename, excluded.original_filename),
                 missing_reason    = NULL,
+                expected_kind     = NULL,
+                expected_bytes    = NULL,
                 sticker_emoji     = coalesce(message_media.sticker_emoji, excluded.sticker_emoji)
             WHERE message_media.media_hash IS NULL AND excluded.media_hash IS NOT NULL;
             """,
@@ -806,7 +873,9 @@ public sealed class ImportCommitter : IDisposable
             ("$path", media.ExportPath),
             ("$filename", media.OriginalFilename),
             ("$missing", media.MissingReason ?? (file is null ? "not found in export folder" : null)),
-            ("$emoji", media.StickerEmoji));
+            ("$emoji", media.StickerEmoji),
+            ("$kind", file is null ? media.MediaKind : null),
+            ("$bytes", file is null ? media.ByteSize : null));
     }
 
     private void InsertReactions(long messageId, NormalizedMessage message)
@@ -887,5 +956,10 @@ public sealed class ImportCommitter : IDisposable
     }
 }
 
-/// <summary>A file that made it into the media store.</summary>
-public readonly record struct StoredMedia(string Hash, string Extension, long ByteSize);
+/// <summary>A file the archive has, or knows the place of.</summary>
+/// <param name="Place">Where it was left. Null when it is in the media store, which is the default.</param>
+public readonly record struct StoredMedia(string Hash, string Extension, long ByteSize, MediaPlace? Place = null);
+
+/// <summary>Where a file is inside the export folder being read.</summary>
+/// <param name="Path">Relative to that folder, with forward slashes.</param>
+public sealed record MediaPlace(string Path, long ModifiedUnixMs);

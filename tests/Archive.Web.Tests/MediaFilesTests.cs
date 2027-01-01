@@ -1,3 +1,4 @@
+using Archive.Import;
 using System.Net;
 using System.Net.Http.Headers;
 using Archive.Data;
@@ -25,6 +26,34 @@ public sealed class MediaFilesTests
         Assert.Equal("attachment", html.Content.Headers.ContentDisposition!.DispositionType);
         Assert.Contains("sandbox", string.Join(' ', html.Headers.GetValues("Content-Security-Policy")));
         Assert.Equal("nosniff", html.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    /// <summary>D40: served from the export it was left in, and not found rather than wrong without it.</summary>
+    [Fact]
+    public async Task A_photo_left_in_its_export_is_served_from_there()
+    {
+        await using var server = await TestServer.StartAsync();
+        var (picture, _) = server.ImportMedia(leaveFiles: true);
+        using var browser = await server.SignedInAsync();
+        var address = new Uri("/media/" + picture, UriKind.Relative);
+
+        Assert.False(server.Service<ExternalMedia>().Holds(picture, ".png"));
+
+        using var photo = await browser.GetAsync(address);
+        Assert.Equal(HttpStatusCode.OK, photo.StatusCode);
+        Assert.Equal(10, (await photo.Content.ReadAsByteArrayAsync()).Length);
+
+        var lookup = new AttachmentLookup(server.Service<ArchiveAttachments>(), server.Service<ExternalMedia>());
+        Assert.NotNull(Assert.Single(await lookup.ReloadAsync(1)).Hash);
+
+        Directory.Move(Path.Combine(server.Directory, "export"), Path.Combine(server.Directory, "unplugged"));
+
+        using var gone = await browser.GetAsync(address);
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+
+        var row = Assert.Single(await lookup.ReloadAsync(1));
+        Assert.Null(row.Hash);
+        Assert.Contains("not connected", row.MissingReason!, StringComparison.Ordinal);
     }
 
     [Fact]

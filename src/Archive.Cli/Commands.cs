@@ -40,6 +40,7 @@ internal static class Commands
                 "hash" => Hash(args),
                 "import" => Import(args),
                 "sources" => Sources(args),
+                "media" => MediaCommand(args),
                 "watch" => Watch(args),
                 "connect" => Connect(args),
                 "chats" => Chats(args),
@@ -247,7 +248,7 @@ internal static class Commands
         var database = new Database(options, _loggerFactory.CreateLogger<Database>());
         database.Migrate();
 
-        var mediaStore = new FileSystemMediaStore(options);
+        var mediaStore = Media(options, database);
         var runner = new ImportRunner(database, mediaStore, _loggerFactory.CreateLogger<ImportRunner>());
 
         // Auto-detection suggests; the caller decides. --source is how a scripted caller answers
@@ -354,7 +355,8 @@ internal static class Commands
         sourceId: chosenSource,
         platform: format,
         storeRawJson: !args.Contains("--no-raw-json"),
-        ownerAccountId: ownerAccount);
+        ownerAccountId: ownerAccount,
+        leaveFiles: args.Contains("--leave-files"));
 
         var elapsed = DateTimeOffset.UtcNow - started;
         var rate = elapsed.TotalSeconds > 0 ? stats.MessagesSeen / elapsed.TotalSeconds : 0;
@@ -446,7 +448,7 @@ internal static class Commands
         database.Migrate();
 
         var runner = new ImportRunner(
-            database, new FileSystemMediaStore(options), _loggerFactory.CreateLogger<ImportRunner>());
+            database, Media(options, database), _loggerFactory.CreateLogger<ImportRunner>());
 
         var store = new SyncSettingsStore(logger: _loggerFactory.CreateLogger<SyncSettingsStore>());
 
@@ -468,7 +470,8 @@ internal static class Commands
                     Path.GetFullPath(args[3]),
                     Option(args, "--format"),
                     Option(args, "--source"),
-                    Option(args, "--me")));
+                    Option(args, "--me"),
+                    args.Contains("--leave-files")));
 
                 Console.WriteLine($"watching {Path.GetFullPath(args[3])}");
 
@@ -1284,6 +1287,65 @@ internal static class Commands
         Option(args, name) is { } text && int.TryParse(text, out var value) ? value : null;
 
     /// <summary>Reads a <c>--name value</c> option, or null when it is absent.</summary>
+    /// <summary>The media folder, and the files an import left where they were (decisions.md D40).</summary>
+    private static ExternalMedia Media(ArchiveOptions options, Database database) =>
+        new(new FileSystemMediaStore(options), database, new MediaFolders(SyncSettingsStore.DefaultDirectory));
+
+    /// <summary>Lists the folders a save needs besides its own, and the two things to do about them.</summary>
+    private static int MediaCommand(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("usage: ahistory media <save.db> [--locate <imported-from> <folder>] [--copy-in]");
+            return 2;
+        }
+
+        var (database, options) = Open(args[1]);
+        var media = Media(options, database);
+        var locate = Array.IndexOf(args, "--locate");
+
+        if (locate >= 0)
+        {
+            if (locate + 2 >= args.Length)
+            {
+                Console.Error.WriteLine("usage: ahistory media <save.db> --locate <imported-from> <folder>");
+                return 2;
+            }
+
+            media.Relocate(args[locate + 1], args[locate + 2]);
+        }
+
+        if (args.Contains("--copy-in"))
+        {
+            var result = media.CollectAsync().GetAwaiter().GetResult();
+
+            Console.WriteLine($"copied {result.Copied:N0} file(s), {result.Unavailable:N0} could not be reached");
+        }
+
+        var folders = media.Folders();
+
+        if (folders.Count == 0)
+        {
+            Console.WriteLine("self-contained — every file this save has is in its own media folder.");
+            return 0;
+        }
+
+        foreach (var folder in folders)
+        {
+            Console.WriteLine(folder.ImportedFrom);
+
+            if (folder.Folder != folder.ImportedFrom)
+            {
+                Console.WriteLine($"  now at   {folder.Folder}");
+            }
+
+            Console.WriteLine($"  files    {folder.Files:N0} ({folder.Bytes / 1048576.0:N1} MB)");
+            Console.WriteLine($"  present  {(folder.IsReachable ? "yes" : "no — its files cannot be opened")}");
+        }
+
+        return 0;
+    }
+
     private static string? Option(string[] args, string name)
     {
         var index = Array.IndexOf(args, name);
@@ -1519,7 +1581,7 @@ internal static class Commands
         var store = new DiaryStore(database, inputs);
         var diary = new DiaryRunner(database, inputs, store, client);
         var embeddings = new EmbeddingStore(database);
-        var media = new MediaReader(database, new FileSystemMediaStore(options), client);
+        var media = new MediaReader(database, Media(options, database), client);
 
         IAiJobHandler[] handlers =
         [
@@ -1617,12 +1679,20 @@ internal static class Commands
               ahistory init <save.db> [--upgrade] [--no-backup]
                                     create a save, or carry an older one forward
               ahistory hash <file>              show the content address a file would take
-              ahistory import <save.db> <folder> [--source <id>] [--me <id>] [--format <platform>] [--no-raw-json]
+              ahistory import <save.db> <folder> [--source <id>] [--me <id>] [--format <platform>] [--no-raw-json] [--leave-files]
                                                 import an export folder; the format is detected.
+                                                --leave-files records where photos and files are
+                                                instead of copying them; the save then needs the
+                                                folder
                                                 --me names your own account for the formats that
                                                 do not state one (VK, QIP)
               ahistory sources <save.db>        list the sources in a save
+              ahistory media <save.db> [--locate <imported-from> <folder>] [--copy-in]
+                                                the export folders a save still needs. --locate says
+                                                where one is now; --copy-in copies their files, and
+                                                the save needs none of them after that
               ahistory watch <save.db> [list | add <folder> [--format <p>] [--source <id>] [--me <id>]
+                                       [--leave-files]
                                        | remove <folder> | check | follow]
                                                 keep a folder in sync: re-import it whenever a
                                                 scheduled export changes it. `check` looks once,

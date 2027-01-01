@@ -1,9 +1,10 @@
 using Archive.Data;
+using Archive.Import;
 
 namespace Archive.Web.Hosting;
 
 /// <summary>What the messages on one tab's screen carried, fetched as they arrive.</summary>
-public sealed class AttachmentLookup(ArchiveAttachments attachments)
+public sealed class AttachmentLookup(ArchiveAttachments attachments, ExternalMedia outside)
 {
     private readonly Dictionary<long, IReadOnlyList<AttachmentRow>> _known = [];
 
@@ -21,14 +22,36 @@ public sealed class AttachmentLookup(ArchiveAttachments attachments)
             return false;
         }
 
-        var found = (await Task.Run(() => attachments.ForMessages(missing)).ConfigureAwait(true))
-            .ToLookup(a => a.MessageId);
-
-        foreach (var id in missing)
-        {
-            _known[id] = [.. found[id]];
-        }
+        await ReadAsync(missing).ConfigureAwait(true);
 
         return true;
     }
+
+    /// <summary>Asks again about one message, because a file of it has just been fetched.</summary>
+    public async Task<IReadOnlyList<AttachmentRow>> ReloadAsync(long messageId)
+    {
+        await ReadAsync([messageId]).ConfigureAwait(true);
+
+        return _known[messageId];
+    }
+
+    private async Task ReadAsync(long[] messageIds)
+    {
+        var found = (await Task.Run(() => attachments.ForMessages(messageIds).Select(Reachable).ToArray())
+            .ConfigureAwait(true)).ToLookup(a => a.MessageId);
+
+        foreach (var id in messageIds)
+        {
+            _known[id] = [.. found[id]];
+        }
+    }
+
+    /// <summary>
+    /// Says in words that a file's folder is not connected, which would otherwise be drawn as a
+    /// broken picture.
+    /// </summary>
+    private AttachmentRow Reachable(AttachmentRow row) =>
+        row is { OutsideFolder: not null, Hash: { } hash } && !outside.IsReachable(hash, row.Extension)
+            ? row with { Hash = null, MissingReason = "in an export folder that is not connected" }
+            : row;
 }

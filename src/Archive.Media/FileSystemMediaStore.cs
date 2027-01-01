@@ -29,7 +29,13 @@ public interface IMediaStore
 
     string PathFor(string hash, string? extension = null);
 
+    /// <summary>Whether the file can be read, wherever it is.</summary>
     bool Exists(string hash, string? extension = null);
+
+    /// <summary>
+    /// Whether the archive has its own copy, rather than knowing where one is (decisions.md D40).
+    /// </summary>
+    bool Holds(string hash, string? extension = null) => Exists(hash, extension);
 
     Stream OpenRead(string hash, string? extension = null);
 }

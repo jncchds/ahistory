@@ -84,6 +84,13 @@
             <p class="subtle">@Model.AccountQuestion</p>
         }
 
+        @* D40. Off unless chosen: an archive that needs nothing but itself is the default. *@
+        <label class="check"><input type="checkbox" checked="@Model.LeaveFiles" @onchange="e => Do(() => Model.LeaveFiles = e.Value is true)" /> Leave photos and files in this folder</label>
+        @if (Model.LeaveFiles)
+        {
+            <p class="subtle">Saves disk space, but the archive then needs this folder: move it, unplug it or delete it and its photos and files cannot be opened. Messages are always copied.</p>
+        }
+
         <div class="actions">
             <button type="button" class="accent" disabled="@(!Model.CanImport)" @onclick="() => Do(() => Model.ImportCommand.ExecuteAsync(null))">Import</button>
             @if (Model.CanWatchThisFolder)
@@ -113,6 +120,10 @@
                 <li>@result.MessagesSkipped.ToString("N0") already present</li>
                 <li>@result.MessagesRevised.ToString("N0") edited since the last export</li>
                 <li>@result.MediaStored.ToString("N0") media files stored</li>
+                @if (result.MediaLeftOutside > 0)
+                {
+                    <li>@result.MediaLeftOutside.ToString("N0") files left in the export folder</li>
+                }
                 @if (result.MediaRecovered > 0)
                 {
                     <li>@result.MediaRecovered.ToString("N0") missing files added to messages already here</li>
@@ -123,6 +134,29 @@
     }
 
     </Section>
+
+    @if (Model.HasOutsideFiles)
+    {
+        <Section Title="Files outside this archive">
+        <p class="subtle">These folders hold photos and files that were not copied. Keep them, and back them up with the archive, or copy the files in. If one has moved, go to it in the list above and press “It is here now”.</p>
+        @foreach (var folder in Model.OutsideFolders)
+        {
+            <div class="card account" @key="folder.Folder.ImportedFrom">
+                <span class="row-text"><span class="clip">@folder.Path</span><span class="faint">@folder.Summary</span></span>
+                @if (Folders.IsAvailable)
+                {
+                    <button type="button" class="small" @onclick="() => LocateAsync(folder)">It is here now</button>
+                }
+            </div>
+        }
+        <button type="button" disabled="@Model.IsCopyingIn" @onclick="() => Do(() => Model.CopyInCommand.ExecuteAsync(null))">Copy them into the archive</button>
+        @if (Model.IsCopyingIn)
+        {
+            <progress></progress>
+        }
+        </Section>
+    }
+    <p class="subtle" role="status">@Model.OutsideStatus</p>
 
     <Section Title="Kept in sync">
     <p class="subtle">These folders are read again whenever what is in them changes — a nightly SMS backup, a scheduled Takeout — for as long as the server runs.</p>
@@ -180,6 +214,10 @@
 
             return Model.LoadPreviewAsync();
         })
+        : Task.CompletedTask;
+
+    private Task LocateAsync(OutsideFolder folder) => Folders.Resolve(_at) is { } path
+        ? Do(() => Model.RelocateAsync(folder, path))
         : Task.CompletedTask;
 
     private Task ImportAndWatch() => Do(() => Model.ImportAndWatchCommand.ExecuteAsync(null));

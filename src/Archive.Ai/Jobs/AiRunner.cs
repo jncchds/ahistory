@@ -10,6 +10,12 @@ public enum AiJobOutcome
 
     /// <summary>Finished, but a person should look at it. Never a silent discard (§5.4).</summary>
     NeedsReview,
+
+    /// <summary>
+    /// Could not be done because what it is about is not here now — a file on a drive that is not
+    /// connected. Forgotten rather than finished, so planning finds it again when it is back.
+    /// </summary>
+    Unavailable,
 }
 
 /// <summary>One kind of work the runner knows how to do.</summary>
@@ -352,7 +358,14 @@ public sealed class AiRunner : IDisposable
         {
             var outcome = await handler.HandleAsync(job, cancellationToken).ConfigureAwait(false);
 
-            _jobs.Complete(job.Id, outcome == AiJobOutcome.NeedsReview);
+            if (outcome == AiJobOutcome.Unavailable)
+            {
+                _jobs.Forget(job.Id);
+            }
+            else
+            {
+                _jobs.Complete(job.Id, outcome == AiJobOutcome.NeedsReview);
+            }
         }
         catch (OperationCanceledException)
         {

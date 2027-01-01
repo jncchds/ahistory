@@ -1,6 +1,7 @@
 using System.Globalization;
 using Archive.Data;
 using Archive.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Archive.Presentation;
@@ -20,13 +21,33 @@ public interface IFileOpener
     Task SaveCopyAsync(string path, string suggestedName);
 }
 
-/// <summary>One attachment as a conversation shows it.</summary>
-public sealed partial class AttachmentItem(AttachmentRow row, Func<AttachmentItem, Task> open)
+/// <summary>Fetches a file from the connected account its message came from (decisions.md D40).</summary>
+public interface IAccountFiles
 {
-    public AttachmentRow Row { get; } = row;
+    /// <summary>Whether an account is switched on here, so that offering to fetch makes sense.</summary>
+    bool CanFetch { get; }
+
+    /// <summary>Fetches one attachment and keeps it in the archive.</summary>
+    /// <exception cref="InvalidOperationException">It cannot be had, with the reason to show.</exception>
+    Task FetchAsync(long messageId, int ordinal);
+}
+
+/// <summary>One attachment as a conversation shows it.</summary>
+public sealed partial class AttachmentItem(
+    AttachmentRow row, Func<AttachmentItem, Task> open, bool canFetch = false) : ObservableObject
+{
+    /// <summary>Replaced once a file that was left on the platform has been fetched.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFile), nameof(IsFetchable), nameof(CanOpen), nameof(Label), nameof(Action))]
+    private AttachmentRow _row = row;
 
     /// <summary>False when the archive holds no file for it, which is a normal state (§2).</summary>
     public bool HasFile => Row.Hash is not null;
+
+    /// <summary>Whether there is no file here, and a connected account may still have it.</summary>
+    public bool IsFetchable => !HasFile && canFetch && Row.OnPlatform;
+
+    public bool CanOpen => HasFile || IsFetchable;
 
     /// <summary>What it is, and how long or how large.</summary>
     public string Label => string.Join(" · ", new[]
@@ -36,12 +57,15 @@ public sealed partial class AttachmentItem(AttachmentRow row, Func<AttachmentIte
             ? string.Create(CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}")
             : null,
         Size(Row.ByteSize),
+        IsFetchable ? "on Telegram" : null,
     }.OfType<string>());
 
     public string MissingLabel => $"{AttachmentTypes.Name(Row)} — {AttachmentTypes.WhyMissing(Row)}";
 
     /// <summary>What pressing it does, which is not the same for every file.</summary>
-    public string Action => AttachmentTypes.OpensDirectly(Row.Extension) ? "Open" : "Save a copy…";
+    public string Action => IsFetchable
+        ? "Download it from Telegram and open it"
+        : AttachmentTypes.OpensDirectly(Row.Extension) ? "Open" : "Save a copy…";
 
     [RelayCommand]
     private Task Open() => open(this);
@@ -56,15 +80,20 @@ public sealed partial class AttachmentItem(AttachmentRow row, Func<AttachmentIte
 }
 
 /// <summary>What messages carried, and a way to open it (decisions.md D7, D39).</summary>
-public sealed class MessageAttachments(ArchiveAttachments attachments, IMediaStore store, IFileOpener opener)
+public sealed class MessageAttachments(
+    ArchiveAttachments attachments, IMediaStore store, IFileOpener opener, IAccountFiles? accounts = null)
 {
     /// <summary>Everything these messages carried. Reads the database, so not from a UI thread.</summary>
     /// <param name="messageIds">Messages known to carry something.</param>
     /// <param name="open">Called when one is pressed; the page puts any failure on screen.</param>
     public ILookup<long, AttachmentItem> Load(
-        IEnumerable<long> messageIds, Func<AttachmentItem, Task> open) =>
-        attachments.ForMessages([.. messageIds])
-            .ToLookup(row => row.MessageId, row => new AttachmentItem(row, open));
+        IEnumerable<long> messageIds, Func<AttachmentItem, Task> open)
+    {
+        var canFetch = accounts?.CanFetch == true;
+
+        return attachments.ForMessages([.. messageIds])
+            .ToLookup(row => row.MessageId, row => new AttachmentItem(row, open, canFetch));
+    }
 
     /// <summary>Opens a file, or offers a copy of one that should not be opened as it is.</summary>
     /// <exception cref="AttachmentException">It could not be opened, with the reason to show.</exception>
@@ -72,19 +101,34 @@ public sealed class MessageAttachments(ArchiveAttachments attachments, IMediaSto
     {
         ArgumentNullException.ThrowIfNull(item);
 
+        if (item.IsFetchable && accounts is not null)
+        {
+            await accounts.FetchAsync(item.Row.MessageId, (int)item.Row.Ordinal).ConfigureAwait(true);
+
+            item.Row = await Task.Run(() => attachments.ForMessages([item.Row.MessageId])
+                .First(row => row.Ordinal == item.Row.Ordinal)).ConfigureAwait(true);
+        }
+
         if (item.Row.Hash is not { } hash)
         {
             return;
         }
 
-        if (!store.Exists(hash, item.Row.Extension))
-        {
-            throw new AttachmentException(
-                "That file is missing from the media folder beside this archive. If the archive was "
-                + "copied here, copy its media folder as well.");
-        }
+        // Off this thread: a file left in an export is read again when its date has changed, and
+        // that file can be a video on a slow drive.
+        var extension = item.Row.Extension;
+        var path = await Task.Run(() => store.Exists(hash, extension) ? store.PathFor(hash, extension) : null)
+            .ConfigureAwait(true);
 
-        var path = store.PathFor(hash, item.Row.Extension);
+        if (path is null)
+        {
+            throw new AttachmentException(item.Row.OutsideFolder is null
+                ? "That file is missing from the media folder beside this archive. If the archive was "
+                  + "copied here, copy its media folder as well."
+                : "That file was left in the export it came from, and that folder is not connected or "
+                  + "its file has changed. The Import page lists the folder, and can be told where it "
+                  + "is now.");
+        }
 
         if (!AttachmentTypes.OpensDirectly(item.Row.Extension))
         {

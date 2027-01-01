@@ -34,11 +34,11 @@
          normal state (§2): said in words, with the reason, and with nothing to press. -->
     <DataTemplate DataType="vm:AttachmentItem">
       <Panel Margin="0,2">
-        <Button Classes="attachment" IsVisible="{Binding HasFile}" Command="{Binding OpenCommand}"
+        <Button Classes="attachment" IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}"
                 ToolTip.Tip="{Binding Action}">
           <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding Label}" />
         </Button>
-        <TextBlock Classes="faint" TextWrapping="Wrap" IsVisible="{Binding !HasFile}"
+        <TextBlock Classes="faint" TextWrapping="Wrap" IsVisible="{Binding !CanOpen}"
                    Text="{Binding MissingLabel}" />
       </Panel>
     </DataTemplate>

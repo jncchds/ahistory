@@ -243,6 +243,18 @@ public sealed class ArchiveDbContext(DbContextOptions<ArchiveDbContext> options)
             e.Property(x => x.OriginalFilename).HasColumnName("original_filename");
             e.Property(x => x.MissingReason).HasColumnName("missing_reason");
             e.Property(x => x.StickerEmoji).HasColumnName("sticker_emoji");
+            e.Property(x => x.ExpectedKind).HasColumnName("expected_kind");
+            e.Property(x => x.ExpectedBytes).HasColumnName("expected_bytes");
+        });
+
+        b.Entity<MediaLocation>(e =>
+        {
+            e.ToTable("media_location");
+            e.HasKey(x => new { x.MediaHash, x.ImportId, x.Path });
+            e.Property(x => x.MediaHash).HasColumnName("media_hash");
+            e.Property(x => x.ImportId).HasColumnName("import_id");
+            e.Property(x => x.Path).HasColumnName("path");
+            e.Property(x => x.ModifiedUnixMs).HasColumnName("modified_unix_ms");
         });
     }
 }

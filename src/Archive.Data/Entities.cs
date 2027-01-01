@@ -208,4 +208,17 @@ public sealed class MessageMedia
     public string? OriginalFilename { get; set; }
     public string? MissingReason { get; set; }
     public string? StickerEmoji { get; set; }
+
+    /// <summary>What the platform said it was, for an attachment with no file and so no media row.</summary>
+    public string? ExpectedKind { get; set; }
+    public long? ExpectedBytes { get; set; }
+}
+
+/// <summary>Where a file that was not copied in can be read from (decisions.md D40).</summary>
+public sealed class MediaLocation
+{
+    public string MediaHash { get; set; } = string.Empty;
+    public string ImportId { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public long ModifiedUnixMs { get; set; }
 }

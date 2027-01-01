@@ -1,4 +1,5 @@
 using Archive.Data;
+using Archive.Import;
 
 namespace Archive.Sync;
 
@@ -206,6 +207,93 @@ public sealed class SyncStore(Database database)
         command.Parameters.AddWithValue("$scope", scope);
 
         return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// Which chat of an account a stored message is in, and its id there.
+    /// </summary>
+    /// <remarks>
+    /// Only within one source. Telegram numbers private messages per account, so the same chat and
+    /// number on somebody else's account is a different message, and its photo would be filed under
+    /// this one.
+    /// </remarks>
+    public (RemoteChat Chat, string MessageId, string Uid)? Find(string sourceId, long messageId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
+
+        using var connection = _database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT c.chat_id, c.peer_kind, c.thread_kind, c.title, m.uid
+            FROM message AS m
+            JOIN thread AS t ON t.id = m.thread_id
+            JOIN message_source AS ms ON ms.message_id = m.id AND ms.source_id = $source
+            JOIN sync_chat AS c ON c.source_id = ms.source_id AND c.chat_id = t.source_thread_id
+            WHERE m.id = $message;
+            """;
+        command.Parameters.AddWithValue("$source", sourceId);
+        command.Parameters.AddWithValue("$message", messageId);
+
+        using var reader = command.ExecuteReader();
+
+        if (!reader.Read())
+        {
+            return null;
+        }
+
+        var uid = reader.GetString(4);
+
+        return (
+            new RemoteChat(
+                reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)),
+            uid[(uid.LastIndexOf('/') + 1)..],
+            uid);
+    }
+
+    /// <summary>Gives an attachment the file that was fetched for it, if it still has none.</summary>
+    public void Fill(long messageId, int ordinal, NormalizedMedia media, StoredMedia file)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+
+        using var connection = _database.Open();
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+
+        // The run that brought the message is the one the file is recorded under. A run per opened
+        // photo would bury the history of the source.
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO media (hash, byte_size, mime, extension, media_kind, width, height,
+                               duration_seconds, first_import_id, created_utc)
+            SELECT $hash, $size, $mime, $extension, $kind, $width, $height, $duration, first_import_id, $now
+            FROM message WHERE id = $message
+            ON CONFLICT (hash) DO NOTHING;
+
+            DELETE FROM media_location WHERE media_hash = $hash;
+
+            UPDATE message_media
+            SET media_hash = $hash, missing_reason = NULL, expected_kind = NULL, expected_bytes = NULL,
+                export_path = $path, original_filename = coalesce(original_filename, $filename)
+            WHERE message_id = $message AND ordinal = $ordinal AND media_hash IS NULL;
+            """;
+
+        command.Parameters.AddWithValue("$hash", file.Hash);
+        command.Parameters.AddWithValue("$size", file.ByteSize);
+        command.Parameters.AddWithValue("$mime", (object?)media.Mime ?? DBNull.Value);
+        command.Parameters.AddWithValue("$extension", file.Extension);
+        command.Parameters.AddWithValue("$kind", media.MediaKind);
+        command.Parameters.AddWithValue("$width", (object?)media.Width ?? DBNull.Value);
+        command.Parameters.AddWithValue("$height", (object?)media.Height ?? DBNull.Value);
+        command.Parameters.AddWithValue("$duration", (object?)media.DurationSeconds ?? DBNull.Value);
+        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$message", messageId);
+        command.Parameters.AddWithValue("$ordinal", ordinal);
+        command.Parameters.AddWithValue("$path", media.ExportPath);
+        command.Parameters.AddWithValue("$filename", (object?)media.OriginalFilename ?? DBNull.Value);
+        command.ExecuteNonQuery();
+
+        transaction.Commit();
     }
 
     /// <summary>

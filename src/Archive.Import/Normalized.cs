@@ -41,6 +41,9 @@ public sealed record NormalizedMedia(
     /// taken from <see cref="OriginalFilename"/>.
     /// </remarks>
     public byte[]? Content { get; init; }
+
+    /// <summary>How large the platform says it is, for a file that is not being stored.</summary>
+    public long? ByteSize { get; init; }
 }
 
 /// <summary>

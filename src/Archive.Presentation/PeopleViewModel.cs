@@ -90,13 +90,24 @@ public sealed partial class PeopleViewModel(
     /// <summary>Nothing is selected, so the detail pane has nothing to draw.</summary>
     public bool HasSelection => SelectedPerson is not null;
 
+    /// <summary>Counts refreshes, so that only the latest one is shown.</summary>
+    private int _refresh;
+
     public override Task RefreshAsync() => RunAsync(async () =>
     {
+        var mine = Interlocked.Increment(ref _refresh);
         var search = Search;
 
         var (people, identities, candidates) = await Task.Run(() =>
             (queries.People(search), queries.Identities(), suggestions.Candidates()))
             .ConfigureAwait(true);
+
+        // Typing starts one of these per letter, and they do not finish in order: the results for
+        // "S" can arrive after the ones for "Sam".
+        if (mine != Volatile.Read(ref _refresh))
+        {
+            return;
+        }
 
         _allPeople = people;
         _allIdentities = identities;

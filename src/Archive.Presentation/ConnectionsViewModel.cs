@@ -63,7 +63,7 @@ public sealed partial class ChatChoice(SyncChat chat, Action<ChatChoice, string?
 /// wholesale, and nothing is read until it is included.
 /// </para>
 /// </remarks>
-public sealed partial class ConnectionsViewModel : ViewModelBase
+public sealed partial class ConnectionsViewModel : ViewModelBase, IAccountFiles
 {
     private readonly SyncSettingsStore _settings;
     private readonly SyncStore _store;
@@ -71,6 +71,10 @@ public sealed partial class ConnectionsViewModel : ViewModelBase
     private readonly IAccountConnectionFactory? _connections;
 
     private IAccountConnection? _connection;
+
+    /// <summary>The settings the connection was made with, which it goes on reading.</summary>
+    private SyncSettings? _connected;
+
     private CancellationTokenSource? _following;
 
     public ConnectionsViewModel(
@@ -92,6 +96,7 @@ public sealed partial class ConnectionsViewModel : ViewModelBase
         _apiId = current.Telegram.ApiId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _apiHash = current.Telegram.ApiHash;
         _keepReading = current.Telegram.Live;
+        _leaveFiles = current.Telegram.LeaveFiles;
     }
 
     public override string Title => "Accounts";
@@ -138,6 +143,12 @@ public sealed partial class ConnectionsViewModel : ViewModelBase
     /// <summary>Whether to keep reading while the app is open. Nothing runs while it is closed.</summary>
     [ObservableProperty]
     private bool _keepReading;
+
+    /// <summary>
+    /// Whether to leave files on Telegram and fetch one when it is opened (decisions.md D40).
+    /// </summary>
+    [ObservableProperty]
+    private bool _leaveFiles;
 
     [ObservableProperty]
     private string? _chatFilter;
@@ -231,6 +242,84 @@ public sealed partial class ConnectionsViewModel : ViewModelBase
         }
     }
 
+    partial void OnLeaveFilesChanged(bool value)
+    {
+        _settings.Update(s => s.Telegram.LeaveFiles = value);
+
+        // The open connection too, or the switch would do nothing until the next sign-in.
+        if (_connected is not null)
+        {
+            _connected.Telegram.LeaveFiles = value;
+        }
+    }
+
+    public bool CanFetch => CanConnect && IsEnabled && HasApplication;
+
+    /// <summary>Downloads one file because somebody opened it, signing in first if that needs nothing.</summary>
+    public async Task FetchAsync(long messageId, int ordinal)
+    {
+        if (!CanFetch)
+        {
+            throw new InvalidOperationException("Telegram is switched off on the Accounts page.");
+        }
+
+        if (!IsSignedIn)
+        {
+            await ReconnectAsync().ConfigureAwait(true);
+        }
+
+        await _engine.FetchAsync(_connection!, messageId, ordinal).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Uses the stored session, and stops if Telegram wants anything typed.
+    /// </summary>
+    /// <remarks>
+    /// Without a phone number nothing is sent to anybody's phone. And without reading the chats,
+    /// which is what signing in on the page goes on to do: that can take minutes, and someone is
+    /// waiting for a photo.
+    /// </remarks>
+    private async Task ReconnectAsync()
+    {
+        if (IsWorking || Awaiting is not null)
+        {
+            throw new InvalidOperationException("Telegram is still being signed in to. Try again in a moment.");
+        }
+
+        IsWorking = true;
+
+        try
+        {
+            _connection?.Dispose();
+            _connected = _settings.Load();
+            _connection = _connections!.Create(_connected);
+
+            if (await _connection.ConnectAsync().ConfigureAwait(true) is not null || !_connection.IsSignedIn)
+            {
+                throw new InvalidOperationException("Sign in to Telegram on the Accounts page to open this file.");
+            }
+
+            IsSignedIn = true;
+            AccountName = _connection.AccountName;
+        }
+        catch
+        {
+            _connection?.Dispose();
+            _connection = null;
+
+            throw;
+        }
+        finally
+        {
+            IsWorking = false;
+        }
+
+        if (KeepReading)
+        {
+            StartFollowing();
+        }
+    }
+
     partial void OnIsWorkingChanged(bool value)
     {
         OnPropertyChanged(nameof(CanSignIn));
@@ -285,7 +374,8 @@ public sealed partial class ConnectionsViewModel : ViewModelBase
         try
         {
             _connection?.Dispose();
-            _connection = _connections.Create(_settings.Load());
+            _connected = _settings.Load();
+            _connection = _connections.Create(_connected);
 
             Awaiting = await _connection.ConnectAsync(PhoneNumber).ConfigureAwait(true);
 

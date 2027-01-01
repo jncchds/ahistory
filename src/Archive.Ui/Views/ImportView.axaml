@@ -107,6 +107,14 @@
         </Grid>
       </StackPanel>
 
+      <!-- D40. Off unless chosen: an archive that needs nothing but itself is the default. -->
+      <StackPanel Spacing="2" IsVisible="{Binding CanLeaveFiles}">
+        <CheckBox IsChecked="{Binding LeaveFiles}" Content="Leave photos and files in this folder"
+                  IsVisible="{Binding Preview, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Classes="subtle" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding LeaveFiles}"
+                   Text="Saves disk space, but the archive then needs this folder: move it, unplug it or delete it and its photos and files cannot be opened. Messages are always copied." />
+      </StackPanel>
+
       <StackPanel Orientation="Horizontal" Spacing="12">
         <Button Content="Import" Command="{Binding ImportCommand}" IsEnabled="{Binding CanImport}" />
         <!-- The answers above — format, source, your account — are exactly what a scheduled
@@ -142,12 +150,51 @@
                      Text="{Binding Result.MessagesRevised, StringFormat='{}{0:N0} edited since the last export'}" />
           <TextBlock Classes="subtle"
                      Text="{Binding Result.MediaStored, StringFormat='{}{0:N0} media files stored'}" />
+          <TextBlock Classes="subtle" IsVisible="{Binding Result.MediaLeftOutside}"
+                     Text="{Binding Result.MediaLeftOutside, StringFormat='{}{0:N0} files left in the export folder'}" />
           <TextBlock Classes="subtle" IsVisible="{Binding Result.MediaRecovered}"
                      Text="{Binding Result.MediaRecovered, StringFormat='{}{0:N0} missing files added to messages already here'}" />
           <TextBlock Classes="subtle"
                      Text="{Binding Result.MediaMissing, StringFormat='{}{0:N0} attachments not included in the export'}" />
         </StackPanel>
       </Border>
+
+      <!-- What this archive needs besides itself, and the way back to needing nothing (D40). -->
+      <StackPanel Spacing="8" IsVisible="{Binding HasOutsideFiles}">
+        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,8" />
+
+        <TextBlock Text="Files outside this archive" FontWeight="SemiBold" />
+        <TextBlock Classes="subtle" FontSize="12" TextWrapping="Wrap"
+                   Text="These folders hold photos and files that were not copied. Keep them, and back them up with the archive, or copy the files in." />
+
+        <ItemsControl ItemsSource="{Binding OutsideFolders}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:OutsideFolder">
+              <Border Background="{DynamicResource ElevatedBrush}" CornerRadius="4" Padding="10,6" Margin="0,2">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Locate…" FontSize="11" Padding="8,2"
+                          Command="{Binding $parent[ItemsControl].((vm:ImportViewModel)DataContext).LocateCommand}"
+                          CommandParameter="{Binding}" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="faint" Text="{Binding Summary}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <Button Content="Copy them into the archive" Command="{Binding CopyInCommand}"
+                  IsEnabled="{Binding !IsCopyingIn}" />
+          <ProgressBar IsIndeterminate="True" Width="120" VerticalAlignment="Center"
+                       IsVisible="{Binding IsCopyingIn}" />
+        </StackPanel>
+      </StackPanel>
+
+      <TextBlock Classes="subtle" TextWrapping="Wrap" Text="{Binding OutsideStatus}"
+                 IsVisible="{Binding OutsideStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
       <!--
         Watched folders. An export goes stale the day it is made, and nobody re-exports by hand

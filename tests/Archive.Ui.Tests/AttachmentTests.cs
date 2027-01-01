@@ -17,7 +17,7 @@ public sealed class AttachmentTests
     private static DateTimeOffset At(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix);
 
     /// <summary>A photo, a file that would run, and a voice message the export left out.</summary>
-    private static void Import(TempSave save)
+    private static string Import(TempSave save, bool leaveFiles = false)
     {
         var folder = save.WriteExport("files", TelegramExportBuilder.Full()
             .Owner(777001, "Owner", "Synthetic")
@@ -31,7 +31,71 @@ public sealed class AttachmentTests
         SyntheticMedia.Write(folder, PhotoPath, seed: 1);
         SyntheticMedia.Write(folder, ScriptPath, seed: 2);
 
-        save.Runner.Run(folder);
+        save.Runner.Run(folder, leaveFiles: leaveFiles);
+
+        return folder;
+    }
+
+    [Fact]
+    public async Task A_photo_left_in_its_export_opens_from_there_and_is_explained_when_that_is_gone()
+    {
+        using var save = new TempSave();
+        var folder = Import(save, leaveFiles: true);
+        var system = new FakeOpener();
+
+        var page = new ThreadsViewModel(save.Queries, attachments: save.Attachments(system));
+        await page.RefreshAsync();
+        var photo = Assert.Single(page.Messages[0].Attachments);
+
+        await photo.OpenCommand.ExecuteAsync(null);
+        Assert.StartsWith(folder, Assert.Single(system.Opened), StringComparison.Ordinal);
+
+        Directory.Move(folder, folder + "-unplugged");
+        await photo.OpenCommand.ExecuteAsync(null);
+
+        Assert.Single(system.Opened);
+        Assert.Contains("Import page", page.Error!, StringComparison.Ordinal);
+    }
+
+    /// <summary>D40: offered only when an account is switched on, and then pressing it fetches it.</summary>
+    [Fact]
+    public async Task A_file_left_on_the_platform_is_fetched_when_it_is_opened()
+    {
+        using var save = new TempSave();
+        Import(save);
+
+        // What a read of the account leaves behind: the chat is one of its own.
+        save.Execute("""
+            INSERT INTO sync_chat (source_id, chat_id, peer_kind, thread_kind, title, discovered_utc)
+            SELECT ms.source_id, t.source_thread_id, 'user', 'dm', NULL, '2026-01-01T00:00:00Z'
+            FROM message AS m JOIN thread AS t ON t.id = m.thread_id JOIN message_source AS ms ON ms.message_id = m.id
+            LIMIT 1;
+            """);
+
+        var off = new ThreadsViewModel(
+            save.Queries, attachments: save.Attachments(new FakeOpener(), new FakeAccount(save) { CanFetch = false }));
+        await off.RefreshAsync();
+        Assert.False(Assert.Single(off.Messages[2].Attachments).CanOpen);
+
+        var system = new FakeOpener();
+        var account = new FakeAccount(save);
+        var page = new ThreadsViewModel(save.Queries, attachments: save.Attachments(system, account));
+        await page.RefreshAsync();
+        var voice = Assert.Single(page.Messages[2].Attachments);
+
+        Assert.True(voice.CanOpen);
+        Assert.Contains("on Telegram", voice.Label, StringComparison.Ordinal);
+
+        await voice.OpenCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, account.Fetched);
+        Assert.Single(system.Opened);
+        Assert.True(voice.HasFile);
+        Assert.DoesNotContain("on Telegram", voice.Label, StringComparison.Ordinal);
+
+        // Once: it is kept.
+        await voice.OpenCommand.ExecuteAsync(null);
+        Assert.Equal(1, account.Fetched);
     }
 
     [Fact]
@@ -190,6 +254,26 @@ public sealed class AttachmentTests
             window.Close();
         }
     });
+
+    /// <summary>Gives the message the photo's file, which is all a page needs to see of a download.</summary>
+    private sealed class FakeAccount(TempSave save) : IAccountFiles
+    {
+        internal int Fetched { get; private set; }
+
+        public bool CanFetch { get; init; } = true;
+
+        public Task FetchAsync(long messageId, int ordinal)
+        {
+            Fetched++;
+            save.Execute($"""
+                UPDATE message_media SET missing_reason = NULL,
+                    media_hash = (SELECT hash FROM media WHERE extension = '.jpg')
+                WHERE message_id = {messageId} AND ordinal = {ordinal};
+                """);
+
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class FakeOpener : IFileOpener
     {

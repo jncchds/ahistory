@@ -82,7 +82,7 @@ internal sealed class TestServer : IAsyncDisposable
     }
 
     /// <summary>Imports an export with one picture and one HTML file in it. Returns their hashes.</summary>
-    internal (string Picture, string Page) ImportMedia()
+    internal (string Picture, string Page) ImportMedia(bool leaveFiles = false)
     {
         var folder = Path.Combine(Directory, "export");
         System.IO.Directory.CreateDirectory(folder);
@@ -99,7 +99,7 @@ internal sealed class TestServer : IAsyncDisposable
                 .Message(2, at, sam, "read this", m => m.File("page.html")))
             .Write(folder);
 
-        Service<ImportRunner>().Run(folder);
+        Service<ImportRunner>().Run(folder, leaveFiles: leaveFiles);
 
         var extensions = Service<ArchiveAttachments>()
             .ForMessages([1, 2])

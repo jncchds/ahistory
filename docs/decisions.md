@@ -1284,3 +1284,36 @@ copied that file into the archive. It is now counted as not found.
 
 **The reason a file is missing is shown as recorded**, rather than "not included in the export" for
 all of them.
+
+## D40 — Files can stay outside the archive, if asked
+
+A save is self-contained (§1, P7), and that stays the default. For someone whose exports already sit
+on a disk they keep, copying every photo doubles them. So an import can be told to leave its files in
+the export, and a connected account to leave them on Telegram. Both are off until chosen.
+
+**A file left in an export** is still read once, for its hash. The hash is what the rest of the app
+knows a file by, and it is what stops the wrong one being shown: the next export reuses
+`photo_3.jpg` for another picture. `media_location` records the import and the path inside its folder.
+
+- A file is opened from the media folder first, then from there. Size and name are checked always, and
+  the bytes again when the date has changed. One that does not match is treated as not there.
+- The folder itself is `import.source_path`, which was stored already. Where it is now, when it moved,
+  is in `media-folders.json` on the machine and never in the save.
+- "Locate" is accepted only if a file really matches there.
+- "Copy them into the archive" makes the save self-contained again, and so does importing the same
+  folder without the option. Neither leaves a location behind, so an empty table means nothing is
+  needed from outside.
+- Attachments an export carries inside its own text (SMS backups) are copied either way.
+- OCR and transcription leave an unreachable file unread rather than finished, so it is read when its
+  folder is back.
+
+**A file left on Telegram** is found again through the message: account, chat and message id, which the
+save had. Not a stored link, because Telegram's file links expire within hours. Opening it asks for the
+message again, downloads the file and keeps it. That works for any missing attachment in a chat of a
+connected account, whether the setting, a size limit or an export left it out. It signs in with the
+stored session only and never sends a code. Only the account the message was read from is asked,
+because Telegram numbers private messages per account.
+
+**What is given up.** A save with outside files is not a backup of them. Turning the Telegram setting
+off does not go back for what was left; each file comes when it is opened. Files already copied are not
+removed from existing saves. In the browser, a folder can only be located inside the import folder.

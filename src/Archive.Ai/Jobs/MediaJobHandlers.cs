@@ -25,9 +25,10 @@ public sealed class OcrJobHandler(MediaReader reader, AiState state) : IAiJobHan
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        await _reader.OcrAsync(_state.Current, job.SubjectId, cancellationToken).ConfigureAwait(false);
+        var outcome = await _reader
+            .OcrAsync(_state.Current, job.SubjectId, cancellationToken).ConfigureAwait(false);
 
-        return AiJobOutcome.Done;
+        return outcome == MediaOutcome.Unavailable ? AiJobOutcome.Unavailable : AiJobOutcome.Done;
     }
 }
 
@@ -50,8 +51,9 @@ public sealed class TranscribeJobHandler(MediaReader reader, AiState state) : IA
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        await _reader.TranscribeAsync(_state.Current, job.SubjectId, cancellationToken).ConfigureAwait(false);
+        var outcome = await _reader
+            .TranscribeAsync(_state.Current, job.SubjectId, cancellationToken).ConfigureAwait(false);
 
-        return AiJobOutcome.Done;
+        return outcome == MediaOutcome.Unavailable ? AiJobOutcome.Unavailable : AiJobOutcome.Done;
     }
 }

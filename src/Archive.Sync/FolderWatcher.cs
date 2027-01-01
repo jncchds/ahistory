@@ -198,7 +198,8 @@ public sealed class FolderWatcher : IDisposable
                 folder.Path,
                 sourceId: folder.SourceId,
                 ownerAccountId: folder.OwnerAccountId,
-                platform: folder.Platform);
+                platform: folder.Platform,
+                leaveFiles: folder.LeaveFiles);
 
             return new FolderCheck(folder, FolderCheckOutcome.Imported, stats);
         }

@@ -103,6 +103,18 @@ public interface IChatSource : IAsyncDisposable
         Func<string, bool> wantsMedia,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads one message with its files, because someone asked to open one (decisions.md D40).
+    /// </summary>
+    /// <returns>Null when the platform does not have it any more, or this source cannot do it.</returns>
+    /// <remarks>
+    /// The message again rather than a stored link: a platform's link to a file expires within
+    /// hours, and its message id does not.
+    /// </remarks>
+    Task<NormalizedMessage?> FetchAsync(
+        RemoteChat chat, string messageId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<NormalizedMessage?>(null);
+
     /// <summary>The uid a message of this platform has, given its chat and its own id.</summary>
     string Uid(string chatId, string messageId);
 

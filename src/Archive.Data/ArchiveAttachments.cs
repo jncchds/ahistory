@@ -4,8 +4,18 @@ namespace Archive.Data;
 
 /// <summary>A file a message carried, or the record that it carried one the export left out.</summary>
 /// <param name="Hash">Null when the export did not include the file, which is a normal state.</param>
-/// <param name="Kind">What the platform called it: photo, voice, sticker and so on. Null when there is no file.</param>
+/// <param name="Kind">
+/// What the platform called it: photo, voice, sticker and so on. Null when there is no file and
+/// nothing said what it was.
+/// </param>
 /// <param name="MissingReason">Why there is no file, as the importer or the connector recorded it.</param>
+/// <param name="OutsideFolder">
+/// The export folder the file was left in, when the archive was told not to copy it (D40).
+/// </param>
+/// <param name="OnPlatform">
+/// Whether there is no file here but the message belongs to a chat of a connected account, which may
+/// still have it.
+/// </param>
 public sealed record AttachmentRow(
     long MessageId,
     long Ordinal,
@@ -18,7 +28,9 @@ public sealed record AttachmentRow(
     long? ByteSize,
     string? FileName,
     string? StickerEmoji,
-    string? MissingReason = null);
+    string? MissingReason = null,
+    string? OutsideFolder = null,
+    bool OnPlatform = false);
 
 /// <summary>A stored file, as something to be served.</summary>
 public sealed record StoredFile(string Hash, string? Extension, string? FileName);
@@ -51,9 +63,20 @@ public sealed class ArchiveAttachments(Database database)
         // One parameter however many messages there are, so the statement text never varies and
         // never meets SQLite's limit on bound variables.
         command.CommandText = """
-            SELECT mm.message_id, mm.ordinal, mm.media_hash, me.media_kind, me.extension,
-                   me.width, me.height, me.duration_seconds, me.byte_size,
-                   mm.original_filename, mm.sticker_emoji, mm.missing_reason
+            SELECT mm.message_id, mm.ordinal, mm.media_hash, coalesce(me.media_kind, mm.expected_kind),
+                   me.extension, me.width, me.height, me.duration_seconds,
+                   coalesce(me.byte_size, mm.expected_bytes),
+                   mm.original_filename, mm.sticker_emoji, mm.missing_reason,
+                   (SELECT i.source_path FROM media_location AS l
+                    JOIN import AS i ON i.id = l.import_id
+                    WHERE l.media_hash = mm.media_hash
+                    ORDER BY i.started_utc DESC LIMIT 1),
+                   mm.media_hash IS NULL AND EXISTS (
+                       SELECT 1 FROM message AS m
+                       JOIN thread AS t ON t.id = m.thread_id
+                       JOIN message_source AS ms ON ms.message_id = m.id
+                       JOIN sync_chat AS c ON c.source_id = ms.source_id AND c.chat_id = t.source_thread_id
+                       WHERE m.id = mm.message_id)
             FROM message_media mm
             LEFT JOIN media me ON me.hash = mm.media_hash
             WHERE mm.message_id IN (SELECT value FROM json_each($ids))
@@ -78,7 +101,9 @@ public sealed class ArchiveAttachments(Database database)
                 reader.IsDBNull(8) ? null : reader.GetInt64(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.IsDBNull(11) ? null : reader.GetString(11)));
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.GetInt64(13) == 1));
         }
 
         return attachments;

@@ -311,6 +311,17 @@ public sealed class AiJobs(Database database)
         return command.ExecuteNonQuery();
     }
 
+    /// <summary>Takes a job out of the queue as though it had never been asked for.</summary>
+    public void Forget(long id)
+    {
+        using var connection = _database.Open();
+        using var command = connection.CreateCommand();
+
+        command.CommandText = "DELETE FROM ai_job WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>Empties the queue. Part of forgetting everything the AI layer produced.</summary>
     public void Clear()
     {

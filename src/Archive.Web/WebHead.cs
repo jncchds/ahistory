@@ -94,6 +94,7 @@ public static class WebHead
         services.AddSingleton(provider => ActivatorUtilities.CreateInstance<ImportViewModel>(
             provider, provider.GetRequiredService<SharedThread>()));
         services.AddSingleton<ConnectionsViewModel>();
+        services.AddSingleton<IAccountFiles>(provider => provider.GetRequiredService<ConnectionsViewModel>());
 
         services.AddScoped<IUiThread, TabThread>();
         services.AddScoped<AttachmentLookup>();

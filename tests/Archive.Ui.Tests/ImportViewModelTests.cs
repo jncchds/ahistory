@@ -346,6 +346,43 @@ public sealed class ImportViewModelTests
         Assert.Empty(page.WatchedFolders);
     }
 
+    /// <summary>D40: off by default, then left outside, found again after a move, and copied in.</summary>
+    [Fact]
+    public async Task Files_can_be_left_outside_located_and_copied_in()
+    {
+        using var save = new TempSave();
+        var folder = save.WriteExport("files", Archive.Import.Synthetic.TelegramExportBuilder.Full()
+            .Owner(777001, "Owner", "Synthetic")
+            .Chat("Sam Ruiz", "personal_chat", 100, c => c.Message(
+                1, DateTimeOffset.FromUnixTimeSeconds(1554221523), TempSave.Sam, "look", m => m.Photo("photo_1.jpg", 10, 10))));
+        Archive.Import.Synthetic.SyntheticMedia.Write(folder, "photo_1.jpg");
+        var moved = folder + "-moved";
+
+        var outside = save.Outside;
+        var page = new ImportViewModel(
+            new Archive.Import.ImportRunner(save.Database, outside), new FakeFolderPicker(moved), outside: outside) { ExportFolder = folder };
+        await page.LoadPreviewAsync();
+
+        Assert.False(page.LeaveFiles);
+        page.LeaveFiles = true;
+        await page.ImportCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, page.Result!.MediaLeftOutside);
+        Assert.True(Assert.Single(page.OutsideFolders).IsReachable);
+
+        Directory.Move(folder, moved);
+        await page.RefreshAsync();
+        Assert.False(page.OutsideFolders[0].IsReachable);
+
+        await page.LocateCommand.ExecuteAsync(page.OutsideFolders[0]);
+        Assert.Null(page.Error);
+        Assert.Equal(moved, page.OutsideFolders[0].Path);
+
+        await page.CopyInCommand.ExecuteAsync(null);
+        Assert.False(page.HasOutsideFiles);
+        Assert.Contains("1 file(s) copied", page.OutsideStatus!, StringComparison.Ordinal);
+    }
+
     private sealed class FakeFolderPicker(string? folder) : IFolderPicker
     {
         public Task<string?> PickAsync(string title) => Task.FromResult(folder);

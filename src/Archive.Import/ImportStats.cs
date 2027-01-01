@@ -18,6 +18,9 @@ public sealed record ImportStats
     public long IdentitiesNew { get; set; }
     public long MediaStored { get; set; }
     public long MediaDeduplicated { get; set; }
+    /// <summary>Files left in the export folder, with their place recorded (D40).</summary>
+    public long MediaLeftOutside { get; set; }
+
     public long MediaMissing { get; set; }
     public long MediaNotFound { get; set; }
 
@@ -31,6 +34,7 @@ public sealed record ImportStats
         $"seen {MessagesSeen}, inserted {MessagesInserted}, skipped {MessagesSkipped}, "
         + $"revised {MessagesRevised}, threads +{ThreadsNew}, identities +{IdentitiesNew}, "
         + $"media stored {MediaStored} / deduped {MediaDeduplicated} / missing {MediaMissing}"
+        + (MediaLeftOutside > 0 ? $", left in the export folder {MediaLeftOutside}" : string.Empty)
         + (MediaRecovered > 0 ? $", added to messages already here {MediaRecovered}" : string.Empty)
         + (MessagesDeleted > 0 ? $", deleted on the platform {MessagesDeleted}" : string.Empty);
 }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Archive.Data;
 using Archive.Import;
 
 namespace Archive.Sync.Tests;
@@ -155,6 +156,83 @@ public sealed class SyncEngineTests
         // Asked again, and told no: the message is already here.
         Assert.Equal([false], source.MediaAnswers);
         Assert.Equal(1, save.Scalar<long>("SELECT count(*) FROM media;"));
+    }
+
+    /// <summary>D40: left on the platform when the message was read, fetched when somebody opens it.</summary>
+    [Fact]
+    public async Task A_file_left_on_the_platform_is_described_and_then_fetched()
+    {
+        using var save = new TempSave();
+        var full = Message("5001", 1, "look", withPhoto: true);
+        var left = full with
+        {
+            Media = [full.Media[0] with { Content = null, MissingReason = "left on Telegram", ByteSize = 123 }],
+        };
+        var source = new FakeSource().WithChat(Dm("5001", "Sam"), left);
+        var engine = new SyncEngine(save.Database, save.MediaStore);
+
+        var listing = await engine.SyncAsync(source);
+        new SyncStore(save.Database).Decide(listing.SourceId, "5001", "include");
+        await engine.SyncAsync(source);
+
+        var attachments = new ArchiveAttachments(save.Database);
+        var before = Assert.Single(attachments.ForMessages([1]));
+
+        Assert.Equal(("photo", 123L, true), (before.Kind, before.ByteSize, before.OnPlatform));
+        Assert.Null(before.Hash);
+
+        source.Replace("5001", full);
+        await engine.FetchAsync(source, 1, 0);
+
+        var after = Assert.Single(attachments.ForMessages([1]));
+
+        Assert.True(save.MediaStore.Exists(after.Hash!, after.Extension));
+        Assert.Null(after.MissingReason);
+        Assert.False(after.OnPlatform);
+        Assert.Equal(1, save.Scalar<long>("SELECT count(*) FROM message;"));
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM message_media WHERE expected_kind IS NOT NULL;"));
+    }
+
+    [Fact]
+    public async Task A_file_the_platform_no_longer_has_says_so_and_changes_nothing()
+    {
+        using var save = new TempSave();
+        var source = new FakeSource()
+            .WithChat(Dm("5001", "Sam"), WithoutFiles(Message("5001", 1, "look", withPhoto: true)));
+        var engine = new SyncEngine(save.Database, save.MediaStore);
+
+        var listing = await engine.SyncAsync(source);
+        new SyncStore(save.Database).Decide(listing.SourceId, "5001", "include");
+        await engine.SyncAsync(source);
+
+        source.Replace("5001");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => engine.FetchAsync(source, 1, 0));
+        Assert.Contains("no longer", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
+    }
+
+    /// <summary>
+    /// Telegram numbers private messages per account, so the same number on another account is
+    /// another message, and its photo would be filed under this one.
+    /// </summary>
+    [Fact]
+    public async Task A_file_is_only_fetched_from_the_account_it_was_read_from()
+    {
+        using var save = new TempSave();
+        var source = new FakeSource()
+            .WithChat(Dm("5001", "Sam"), WithoutFiles(Message("5001", 1, "look", withPhoto: true)));
+        var engine = new SyncEngine(save.Database, save.MediaStore);
+
+        var listing = await engine.SyncAsync(source);
+        new SyncStore(save.Database).Decide(listing.SourceId, "5001", "include");
+        await engine.SyncAsync(source);
+
+        source.Replace("5001", Message("5001", 1, "look", withPhoto: true));
+        source.Account = new RemoteAccount("777002", "Somebody Else", null);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.FetchAsync(source, 1, 0));
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
     }
 
     /// <summary>The account we are signed in as is stated, not inferred, so it seeds the owner (D25).</summary>
@@ -385,7 +463,13 @@ public sealed class SyncEngineTests
         }
 
         public Task<RemoteAccount> AccountAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(Me);
+            Task.FromResult(Account);
+
+        internal RemoteAccount Account { get; set; } = Me;
+
+        public Task<NormalizedMessage?> FetchAsync(
+            RemoteChat chat, string messageId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_messages[chat.ChatId].FirstOrDefault(m => m.Uid == Uid(chat.ChatId, messageId)));
 
         public Task<IReadOnlyList<RemoteChat>> ChatsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<RemoteChat>>(_chats);

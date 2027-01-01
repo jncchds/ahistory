@@ -115,6 +115,10 @@ public sealed class ImportRunner(
     /// Which format to read, when the folder holds more than one. Null takes the most confident,
     /// which is what the preview showed.
     /// </param>
+    /// <param name="leaveFiles">
+    /// Record where attachments are instead of copying them (decisions.md D40). The archive then
+    /// needs this folder to show them.
+    /// </param>
     public ImportStats Run(
         string exportFolder,
         Action<ImportProgress>? onProgress = null,
@@ -122,7 +126,8 @@ public sealed class ImportRunner(
         string? sourceId = null,
         bool storeRawJson = true,
         string? ownerAccountId = null,
-        string? platform = null)
+        string? platform = null,
+        bool leaveFiles = false)
     {
         var (folder, match, others) = Locate(exportFolder, platform);
         var preview = ImportSourceResolver.Preview(_database, folder, match, others);
@@ -149,7 +154,7 @@ public sealed class ImportRunner(
 
         try
         {
-            var sink = new CommittingSink(committer, _mediaStore, folder, onProgress, _log);
+            var sink = new CommittingSink(committer, _database, _mediaStore, folder, leaveFiles, onProgress, _log);
 
             match.Importer.Read(folder, sink, new ImportOptions(ownerAccountId));
 
@@ -161,12 +166,12 @@ public sealed class ImportRunner(
             _log.LogInformation(
                 "Import {ImportId} finished in {ElapsedMs} ms ({Rate:F0} messages/sec): "
                 + "seen {Seen}, inserted {Inserted}, skipped {Skipped}, revised {Revised}, "
-                + "media stored {MediaStored}, deduplicated {MediaDeduplicated}, "
+                + "media stored {MediaStored}, deduplicated {MediaDeduplicated}, left outside {MediaLeftOutside}, "
                 + "missing {MediaMissing}, not found {MediaNotFound}, recovered {MediaRecovered}.",
                 committer.ImportId, stopwatch.ElapsedMilliseconds,
                 seconds > 0 ? stats.MessagesSeen / seconds : 0,
                 stats.MessagesSeen, stats.MessagesInserted, stats.MessagesSkipped, stats.MessagesRevised,
-                stats.MediaStored, stats.MediaDeduplicated, stats.MediaMissing, stats.MediaNotFound,
+                stats.MediaStored, stats.MediaDeduplicated, stats.MediaLeftOutside, stats.MediaMissing, stats.MediaNotFound,
                 stats.MediaRecovered);
 
             // Referenced but absent files mean the export folder was moved or partially copied,
@@ -259,8 +264,10 @@ public sealed class ImportRunner(
     /// <summary>Commits what an importer reads.</summary>
     private sealed class CommittingSink(
         ImportCommitter committer,
+        Database database,
         IMediaStore mediaStore,
         string exportFolder,
+        bool leaveFiles,
         Action<ImportProgress>? onProgress,
         ILogger log) : IImportSink
     {
@@ -316,7 +323,10 @@ public sealed class ImportRunner(
             // Media is resolved lazily: the committer only asks when the message is genuinely
             // new or changed. On a re-import that is almost never, which is the difference
             // between re-hashing a whole media folder and touching none of it.
-            committer.Add(message, ordinal => Store(message.Media[ordinal]));
+            committer.Add(
+                message,
+                ordinal => Store(message.Media[ordinal]),
+                (ordinal, hash, extension) => Refresh(message.Media[ordinal], hash, extension));
 
             onProgress?.Invoke(new ImportProgress(
                 _currentChat, committer.Stats.MessagesSeen, committer.Stats.MessagesInserted));
@@ -362,13 +372,11 @@ public sealed class ImportRunner(
                 return null;
             }
 
-            MediaPutResult result;
-
             try
             {
-                result = mediaStore.PutFileAsync(path).GetAwaiter().GetResult();
+                return leaveFiles ? Leave(path) : Counted(mediaStore.PutFileAsync(path).GetAwaiter().GetResult());
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // One unreadable file must not cost the whole import.
                 committer.Stats.MediaNotFound++;
@@ -376,9 +384,94 @@ public sealed class ImportRunner(
 
                 return null;
             }
-
-            return Counted(result);
         }
+
+        private readonly HashSet<string> _left = new(StringComparer.Ordinal);
+
+        /// <summary>Hashes a file where it is, and says where that was.</summary>
+        /// <remarks>
+        /// Hashed even though it is not copied: the hash is what every other part of the app knows a
+        /// file by, and what tells later that the file there is still this one.
+        /// </remarks>
+        private StoredMedia Leave(string path)
+        {
+            var file = new FileInfo(path);
+
+            // Before reading, so a file that changes meanwhile has a date that no longer matches.
+            var modified = ExternalMedia.Modified(file);
+            using var stream = file.OpenRead();
+            var size = stream.Length;
+            var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
+            var extension = MediaAddress.NormalizeExtension(file.Extension);
+
+            if (mediaStore.Holds(hash, extension))
+            {
+                committer.Stats.MediaDeduplicated++;
+                return new StoredMedia(hash, extension, size);
+            }
+
+            // Counted like copies are: a sticker sent a hundred times is one file.
+            if (_left.Add(hash))
+            {
+                committer.Stats.MediaLeftOutside++;
+            }
+            else
+            {
+                committer.Stats.MediaDeduplicated++;
+            }
+
+            return new StoredMedia(hash, extension, size, new MediaPlace(Relative(path), modified));
+        }
+
+        /// <summary>
+        /// Looks again at a file that was left outside, for an export that has been read before.
+        /// </summary>
+        /// <remarks>
+        /// Two things bring someone here. They import the same folder again and want the files
+        /// copied this time, or the export is in another folder now. Either way it has to be the
+        /// same file: an export's names are reused, and another picture under this one's name is not
+        /// it.
+        /// </remarks>
+        private StoredMedia? Refresh(NormalizedMedia media, string hash, string? extension)
+        {
+            if (mediaStore.Holds(hash, extension))
+            {
+                return new StoredMedia(hash, extension ?? string.Empty, 0);
+            }
+
+            if (ExportPath.Inside(exportFolder, media.ExportPath) is not { } path
+                || new FileInfo(path) is not { Exists: true } file
+                || (leaveFiles && IsRecorded(hash, Relative(path), ExternalMedia.Modified(file)))
+                || ExternalMedia.HashOf(path) != hash)
+            {
+                return null;
+            }
+
+            return Store(media) is { } stored && stored.Hash == hash ? stored : null;
+        }
+
+        private bool IsRecorded(string hash, string path, long modified)
+        {
+            using var connection = database.Open();
+            using var command = connection.CreateCommand();
+
+            command.CommandText = """
+                SELECT EXISTS (
+                    SELECT 1 FROM media_location AS l
+                    JOIN import AS i ON i.id = l.import_id
+                    WHERE l.media_hash = $hash AND l.path = $path AND l.modified_unix_ms = $modified
+                      AND i.source_path = $folder);
+                """;
+            command.Parameters.AddWithValue("$hash", hash);
+            command.Parameters.AddWithValue("$path", path);
+            command.Parameters.AddWithValue("$modified", modified);
+            command.Parameters.AddWithValue("$folder", exportFolder);
+
+            return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 1;
+        }
+
+        private string Relative(string path) =>
+            Path.GetRelativePath(exportFolder, path).Replace(Path.DirectorySeparatorChar, '/');
 
         private StoredMedia Counted(MediaPutResult result)
         {

@@ -45,7 +45,9 @@
                 <button type="button" class="accent" disabled="@(!Model.CanRead)" @onclick="() => Do(() => Model.ReadNowCommand.ExecuteAsync(null))">Read now</button>
                 <label class="check"><input type="checkbox" checked="@Model.KeepReading" @onchange="e => Do(() => Model.KeepReading = e.Value is true)" /> Keep reading while the server runs</label>
             </div>
-            <p class="faint">With this on, the server signs in again by itself after a restart and catches up on what it missed.</p>
+            <label class="check"><input type="checkbox" checked="@Model.LeaveFiles" @onchange="e => Do(() => Model.LeaveFiles = e.Value is true)" /> Leave photos and files on Telegram until I open them</label>
+            <p class="faint">Opening one downloads it and keeps it in the archive. A file deleted on Telegram before that is gone.</p>
+            <p class="faint">With “Keep reading” on, the server signs in again by itself after a restart and catches up on what it missed.</p>
         }
 
         @if (Model.IsWorking)

@@ -132,6 +132,40 @@ public sealed class SyncEngine(
         }
     }
 
+    /// <summary>
+    /// Fetches the file of one attachment from the account its message came from, and keeps it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">It cannot be had, with the reason to show.</exception>
+    public async Task FetchAsync(
+        IChatSource source, long messageId, int ordinal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        var store = new SyncStore(_database);
+        var account = await source.AccountAsync(cancellationToken).ConfigureAwait(false);
+        var sourceId = ImportSourceResolver.AccountSourceId(source.Platform, account.AccountId);
+
+        if (store.Find(sourceId, messageId) is not { } found)
+        {
+            throw new InvalidOperationException("That message belongs to another account than the one signed in.");
+        }
+
+        var message = await source.FetchAsync(found.Chat, found.MessageId, cancellationToken).ConfigureAwait(false);
+
+        if (message is null || !string.Equals(message.Uid, found.Uid, StringComparison.Ordinal)
+            || ordinal >= message.Media.Count)
+        {
+            throw new InvalidOperationException("The platform no longer has this file.");
+        }
+
+        var media = message.Media[ordinal];
+
+        var file = await StoreAsync(media, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The file {media.MissingReason ?? "could not be downloaded"}.");
+
+        store.Fill(messageId, ordinal, media, file);
+    }
+
     /// <summary>Reads one chat from its cursor to the end, a page at a time.</summary>
     private async Task ReadChatAsync(
         IChatSource source,

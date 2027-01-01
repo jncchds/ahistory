@@ -41,8 +41,13 @@ internal sealed class TempSave : IDisposable
     internal ImportRunner Runner { get; }
 
     /// <summary>What the desktop head gives its conversation pages, with a stand-in for the system.</summary>
-    internal Archive.Presentation.MessageAttachments Attachments(Archive.Presentation.IFileOpener opener) =>
-        new(new ArchiveAttachments(Database), MediaStore, opener);
+    internal Archive.Presentation.MessageAttachments Attachments(
+        Archive.Presentation.IFileOpener opener, Archive.Presentation.IAccountFiles? accounts = null) =>
+        new(new ArchiveAttachments(Database), Outside, opener, accounts);
+
+    /// <summary>The store the heads use: the media folder, then files left in their export (D40).</summary>
+    internal ExternalMedia Outside =>
+        new(MediaStore, Database, new MediaFolders(Path.Combine(_directory, "settings")));
 
     /// <summary>
     /// A folder watcher writing to a settings file of this save's own.

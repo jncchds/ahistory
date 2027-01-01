@@ -87,6 +87,30 @@ public sealed class MediaReaderTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// D40: a file on a drive that is not connected must be read when it is back. Recorded as done,
+    /// it never would be.
+    /// </summary>
+    [Fact]
+    public async Task An_image_that_cannot_be_reached_is_left_for_later()
+    {
+        var (save, media, hash, _) = Attached("photo", "jpg", "image/jpeg");
+
+        using (save)
+        {
+            var reader = new MediaReader(
+                save.Database, media, new AiClient(new LlmProviderFactory(new FakeEndpoint()), save.Interactions));
+            var path = media.PathFor(hash, ".jpg");
+
+            File.Move(path, path + ".away");
+            Assert.Equal(MediaOutcome.Unavailable, await reader.OcrAsync(Settings(new FakeEndpoint()), hash));
+            Assert.Empty(reader.Needing(AiJobKind.Ocr, "vision-model"));
+
+            File.Move(path + ".away", path);
+            Assert.Single(reader.Needing(AiJobKind.Ocr, "vision-model"));
+        }
+    }
+
     [Fact]
     public async Task An_image_with_no_text_is_recorded_as_read_and_adds_nothing_to_search()
     {

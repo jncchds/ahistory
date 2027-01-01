@@ -1,12 +1,21 @@
 @* A file the export left out is a normal state (§2), and is said rather than drawn as a broken one. *@
-@if (Items is null)
+@inject IAccountFiles Accounts
+@inject AttachmentLookup Files
+@inject SharedThread Shared
+@if (Shown is null)
 {
     <span class="faint">@Count attachment(s)</span>
 }
 else
 {
-    @foreach (var item in Items)
+    @foreach (var item in Shown)
     {
+        if (item.Hash is null && item.OnPlatform && Accounts.CanFetch)
+        {
+            <button type="button" class="link" disabled="@_fetching" @onclick="() => FetchAsync(item)">@AttachmentTypes.Name(item) <span class="faint">@Size(item.ByteSize) @(_fetching ? "downloading…" : "· download from Telegram")</span></button>
+            continue;
+        }
+
         if (item.Hash is null)
         {
             <span class="faint">@AttachmentTypes.Name(item) — @AttachmentTypes.WhyMissing(item)</span>
@@ -48,9 +57,49 @@ else
     }
 }
 
+@if (_problem is not null)
+{
+    <span class="faint" role="alert">@_problem</span>
+}
+
 @code {
+    private IReadOnlyList<AttachmentRow>? _given;
+    private IReadOnlyList<AttachmentRow>? _fetched;
+    private bool _fetching;
+    private string? _problem;
+
     [Parameter] public IReadOnlyList<AttachmentRow>? Items { get; set; }
     [Parameter] public long Count { get; set; }
+
+    private IReadOnlyList<AttachmentRow>? Shown => _fetched ?? Items;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(Items, _given))
+        {
+            (_given, _fetched, _problem) = (Items, null, null);
+        }
+    }
+
+    private async Task FetchAsync(AttachmentRow item)
+    {
+        (_fetching, _problem) = (true, null);
+
+        try
+        {
+            // The account is the server's, not this tab's, and lives on the shared thread.
+            await Shared.InvokeAsync(() => Accounts.FetchAsync(item.MessageId, (int)item.Ordinal));
+            _fetched = await Files.ReloadAsync(item.MessageId);
+        }
+        catch (Exception ex)
+        {
+            _problem = ex.Message;
+        }
+        finally
+        {
+            _fetching = false;
+        }
+    }
 
     private static string Length(long seconds) =>
         string.Create(CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}");

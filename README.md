@@ -59,8 +59,14 @@ are in [docs/ai-plan.md](docs/ai-plan.md).
 ## How it works
 
 **A save is self-contained** — a `.db` file plus a media folder beside it. Copy those two and
-you have moved the archive. Nothing in the database stores an absolute path; media is addressed
+you have moved the archive. The only absolute path in it is where each import was read from; media is addressed
 by content hash, so the same save opens on any platform.
+
+**Files can stay where they are, if you choose that.** An import can leave photos and files in the
+export folder (the checkbox on the Import page, or `import --leave-files`), and a connected Telegram
+account can leave them on Telegram until you open one. The archive is then not complete by itself: keep
+those folders and back them up too. The Import page and `ahistory media <save.db>` list them, and can
+say where one has moved or copy everything in.
 
 **Platform identity is separate from human identity.** A `Person` is the human; an `Identity` is
 one account on one platform. Merging contacts repoints identities at a person — messages are

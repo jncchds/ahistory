@@ -122,6 +122,11 @@
                          IsVisible="{Binding IsWorking}" />
           </StackPanel>
 
+          <CheckBox IsChecked="{Binding LeaveFiles}"
+                    Content="Leave photos and files on Telegram until I open them" />
+          <TextBlock Classes="faint" TextWrapping="Wrap"
+                     Text="Opening one downloads it and keeps it in the archive. A file deleted on Telegram before that is gone." />
+
           <CheckBox IsChecked="{Binding KeepReading}"
                     Content="Keep reading while ahistory is open" />
           <TextBlock Classes="faint" TextWrapping="Wrap"

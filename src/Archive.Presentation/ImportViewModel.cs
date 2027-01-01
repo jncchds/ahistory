@@ -11,12 +11,26 @@ namespace Archive.Presentation;
 /// <param name="IsNew">True for the option that creates a source rather than extending one.</param>
 public sealed record SourceChoice(string Id, string Display, bool IsNew, bool IsSuggested);
 
+/// <summary>An export folder that files of this archive are still in, as the page lists it.</summary>
+public sealed record OutsideFolder(ExternalFolder Folder)
+{
+    public string Path => Folder.Folder;
+
+    public bool IsReachable => Folder.IsReachable;
+
+    public string Summary => string.Create(
+        System.Globalization.CultureInfo.CurrentCulture,
+        $"{Folder.Files:N0} file(s), {Folder.Bytes / 1048576.0:N1} MB")
+        + (IsReachable ? string.Empty : " — not connected, so they cannot be opened");
+}
+
 public sealed partial class ImportViewModel(
     ImportRunner runner,
     IFolderPicker folderPicker,
     ILogger<ImportViewModel>? logger = null,
     FolderWatcher? watcher = null,
-    IUiThread? uiThread = null)
+    IUiThread? uiThread = null,
+    ExternalMedia? outside = null)
     : ViewModelBase(logger)
 {
     private readonly IUiThread _uiThread = uiThread ?? InlineUiThread.Instance;
@@ -72,6 +86,26 @@ public sealed partial class ImportViewModel(
     /// </remarks>
     [ObservableProperty]
     private ImportFormatOption? _selectedFormat;
+
+    /// <summary>
+    /// Leave attachments in the export instead of copying them (decisions.md D40). Off unless asked
+    /// for: a save that needs nothing else is the default.
+    /// </summary>
+    [ObservableProperty]
+    private bool _leaveFiles;
+
+    public bool CanLeaveFiles => outside is not null;
+
+    /// <summary>The export folders this archive needs, besides its own.</summary>
+    public ObservableCollection<OutsideFolder> OutsideFolders { get; } = [];
+
+    public bool HasOutsideFiles => OutsideFolders.Count > 0;
+
+    [ObservableProperty]
+    private string? _outsideStatus;
+
+    [ObservableProperty]
+    private bool _isCopyingIn;
 
     public ObservableCollection<ImportFormatOption> Formats { get; } = [];
 
@@ -130,11 +164,95 @@ public sealed partial class ImportViewModel(
     private bool _isCheckingWatched;
 
     /// <summary>Reloads the watched list; the page shows what the settings file currently says.</summary>
-    public override Task RefreshAsync()
+    public override async Task RefreshAsync()
     {
         LoadWatchedFolders();
 
-        return Task.CompletedTask;
+        await LoadOutsideFoldersAsync().ConfigureAwait(true);
+    }
+
+    private async Task LoadOutsideFoldersAsync()
+    {
+        if (outside is null)
+        {
+            return;
+        }
+
+        // Off this thread for more than the query: asking a network drive that is gone whether a
+        // folder exists can take half a minute.
+        var folders = await Task.Run(outside.Folders).ConfigureAwait(true);
+
+        OutsideFolders.Clear();
+
+        foreach (var folder in folders)
+        {
+            OutsideFolders.Add(new OutsideFolder(folder));
+        }
+
+        OnPropertyChanged(nameof(HasOutsideFiles));
+    }
+
+    /// <summary>Asks where an export is now.</summary>
+    [RelayCommand]
+    private async Task Locate(OutsideFolder? folder)
+    {
+        if (folder is not null
+            && await folderPicker.PickAsync("Where is this export now?").ConfigureAwait(true) is { } chosen)
+        {
+            await RelocateAsync(folder, chosen).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Points an export at the folder it is in now, if its files really are there.</summary>
+    public async Task RelocateAsync(OutsideFolder folder, string path)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+
+        if (outside is null)
+        {
+            return;
+        }
+
+        OutsideStatus = null;
+
+        if (await RunAsync(() => Task.Run(() => outside.Relocate(folder.Folder.ImportedFrom, path))).ConfigureAwait(true))
+        {
+            await LoadOutsideFoldersAsync().ConfigureAwait(true);
+            OutsideStatus = "Found. Its files open from there.";
+        }
+    }
+
+    /// <summary>Copies every outside file in, which makes the archive self-contained again.</summary>
+    [RelayCommand]
+    private async Task CopyIn()
+    {
+        if (outside is null)
+        {
+            return;
+        }
+
+        IsCopyingIn = true;
+        OutsideStatus = null;
+
+        try
+        {
+            CollectResult? result = null;
+
+            if (await RunAsync(async () => result = await Task.Run(() => outside.CollectAsync()).ConfigureAwait(true))
+                .ConfigureAwait(true))
+            {
+                OutsideStatus = result!.Unavailable == 0
+                    ? $"{result.Copied:N0} file(s) copied. This archive needs no other folder now."
+                    : $"{result.Copied:N0} file(s) copied. {result.Unavailable:N0} could not be: their folder is "
+                      + "not connected, or the file there has changed.";
+            }
+
+            await LoadOutsideFoldersAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            IsCopyingIn = false;
+        }
     }
 
     private void LoadWatchedFolders()
@@ -169,7 +287,8 @@ public sealed partial class ImportViewModel(
             ExportFolder,
             SelectedFormat?.Platform ?? Preview?.Platform,
             SelectedSource?.Id,
-            string.IsNullOrWhiteSpace(OwnerAccountId) ? null : OwnerAccountId.Trim()));
+            string.IsNullOrWhiteSpace(OwnerAccountId) ? null : OwnerAccountId.Trim(),
+            LeaveFiles));
 
         LoadWatchedFolders();
 
@@ -380,6 +499,7 @@ public sealed partial class ImportViewModel(
         var platform = Preview?.Platform;
         var sourceId = SelectedSource?.Id;
         var ownerAccount = string.IsNullOrWhiteSpace(OwnerAccountId) ? null : OwnerAccountId.Trim();
+        var leaveFiles = LeaveFiles;
 
         if (string.IsNullOrWhiteSpace(folder))
         {
@@ -402,10 +522,13 @@ public sealed partial class ImportViewModel(
                 progress => Report(progress),
                 sourceId: sourceId,
                 ownerAccountId: ownerAccount,
-                platform: platform)).ConfigureAwait(true);
+                platform: platform,
+                leaveFiles: leaveFiles)).ConfigureAwait(true);
 
             Result = stats;
             ProgressText = string.Empty;
+
+            await LoadOutsideFoldersAsync().ConfigureAwait(true);
 
             if (Imported is { } handler)
             {

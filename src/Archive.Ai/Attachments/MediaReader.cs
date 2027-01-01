@@ -21,8 +21,11 @@ public enum MediaOutcome
     /// <summary>Read, and there was no text in it. Recorded, so it is not read again.</summary>
     NoText,
 
-    /// <summary>Not read: the file is not in the export, or nothing it is attached to may be sent.</summary>
+    /// <summary>Not read: nothing it is attached to may be sent.</summary>
     Skipped,
+
+    /// <summary>Not read, because the file cannot be reached now. Worth trying when it can (D40).</summary>
+    Unavailable,
 }
 
 /// <summary>A file, and the message it is anchored to for search.</summary>
@@ -108,7 +111,7 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
         using var command = connection.CreateCommand();
 
         command.CommandText = $"""
-            SELECT m.hash, max(msg.sent_at_unix)
+            SELECT m.hash, max(msg.sent_at_unix), m.extension
             FROM media AS m
             JOIN message_media AS mm ON mm.media_hash = m.hash
             JOIN message AS msg ON msg.id = mm.message_id
@@ -136,7 +139,14 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
 
         while (reader.Read())
         {
-            found.Add((reader.GetString(0), $"{model}|{prompt}", reader.GetInt64(1)));
+            var hash = reader.GetString(0);
+
+            // A file on a drive that is not connected is not work to do now, and queueing it would
+            // only have it come back.
+            if (_media.Exists(hash, reader.IsDBNull(2) ? null : reader.GetString(2)))
+            {
+                found.Add((hash, $"{model}|{prompt}", reader.GetInt64(1)));
+            }
         }
 
         return found;
@@ -149,9 +159,14 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
 
         var item = Anchor(hash, AiJobKind.Ocr);
 
-        if (item is null || !_media.Exists(item.Hash, item.Extension))
+        if (item is null)
         {
             return MediaOutcome.Skipped;
+        }
+
+        if (!_media.Exists(item.Hash, item.Extension))
+        {
+            return MediaOutcome.Unavailable;
         }
 
         var bytes = await Read(item, cancellationToken).ConfigureAwait(false);
@@ -196,9 +211,14 @@ public sealed class MediaReader(Database database, IMediaStore media, AiClient c
 
         var item = Anchor(hash, AiJobKind.Transcribe);
 
-        if (item is null || !_media.Exists(item.Hash, item.Extension))
+        if (item is null)
         {
             return MediaOutcome.Skipped;
+        }
+
+        if (!_media.Exists(item.Hash, item.Extension))
+        {
+            return MediaOutcome.Unavailable;
         }
 
         var bytes = await Read(item, cancellationToken).ConfigureAwait(false);

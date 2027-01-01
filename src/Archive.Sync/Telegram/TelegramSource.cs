@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Archive.Import;
@@ -31,9 +32,10 @@ public sealed class TelegramSource : IAccountConnection, IDisposable
     private readonly TelegramSettings _settings;
     private readonly SecretFile _session;
     private readonly ILogger _log;
-    private readonly Dictionary<string, InputPeer> _peers = new(StringComparer.Ordinal);
-    private readonly Dictionary<long, User> _users = [];
-    private readonly Dictionary<long, ChatBase> _chats = [];
+    // Shared between a sync, the follower and somebody opening a file, which can all run at once.
+    private readonly ConcurrentDictionary<string, InputPeer> _peers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<long, User> _users = [];
+    private readonly ConcurrentDictionary<long, ChatBase> _chats = [];
 
     private Client? _client;
     private SessionStream? _sessionStream;
@@ -311,9 +313,35 @@ public sealed class TelegramSource : IAccountConnection, IDisposable
         return new RemoteMessagePage(normalized, next.ToString(), IsComplete: false);
     }
 
+    public async Task<NormalizedMessage?> FetchAsync(
+        RemoteChat chat, string messageId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(chat);
+
+        if (!int.TryParse(messageId, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            return null;
+        }
+
+        var peer = await PeerFor(chat).ConfigureAwait(false);
+        var found = await Connected.GetMessages(peer, id).ConfigureAwait(false);
+
+        Remember(found);
+
+        // Telegram answers with an empty message in the place of one that was deleted.
+        return found.Messages.FirstOrDefault(m => m.ID == id) is Message message
+            ? await ConvertAsync(chat, message, _ => true, cancellationToken, asked: true).ConfigureAwait(false)
+            : null;
+    }
+
     /// <summary>Turns one message off the wire into one the archive can store.</summary>
+    /// <param name="asked">Someone asked for this message's file, so no setting leaves it out.</param>
     private async Task<NormalizedMessage?> ConvertAsync(
-        RemoteChat chat, MessageBase message, Func<string, bool> wantsMedia, CancellationToken cancellationToken)
+        RemoteChat chat,
+        MessageBase message,
+        Func<string, bool> wantsMedia,
+        CancellationToken cancellationToken,
+        bool asked = false)
     {
         var translated = TelegramExportShape.Translate(message, Connected.UserId, NameOf);
 
@@ -347,8 +375,9 @@ public sealed class TelegramSource : IAccountConnection, IDisposable
 
         for (var i = 0; i < normalized.Media.Count; i++)
         {
-            media.Add(await ResolveAsync(normalized.Media[i], translated.Attachments[i], wanted, cancellationToken)
-                .ConfigureAwait(false));
+            var described = normalized.Media[i] with { ByteSize = translated.Attachments[i].Size };
+
+            media.Add(await ResolveAsync(described, translated.Attachments[i], wanted, asked).ConfigureAwait(false));
         }
 
         return normalized with { Media = media };
@@ -363,14 +392,14 @@ public sealed class TelegramSource : IAccountConnection, IDisposable
     /// matters is that the reason is recorded rather than the message being dropped.
     /// </remarks>
     private async Task<NormalizedMedia> ResolveAsync(
-        NormalizedMedia media, TelegramAttachment attachment, bool wanted, CancellationToken cancellationToken)
+        NormalizedMedia media, TelegramAttachment attachment, bool wanted, bool asked)
     {
         if (!wanted)
         {
             return media with { MissingReason = "already in the archive" };
         }
 
-        if (Skip(attachment) is { } reason)
+        if (!asked && Skip(attachment) is { } reason)
         {
             return media with { MissingReason = reason };
         }
@@ -406,6 +435,11 @@ public sealed class TelegramSource : IAccountConnection, IDisposable
     /// <summary>Why this attachment is not being fetched, or null to fetch it.</summary>
     private string? Skip(TelegramAttachment attachment)
     {
+        if (_settings.LeaveFiles)
+        {
+            return "left on Telegram";
+        }
+
         if (attachment.Size > _settings.MaxDownloadBytes && _settings.MaxDownloadBytes > 0)
         {
             return $"larger than the {_settings.MaxDownloadBytes / (1024 * 1024)} MB limit in settings";

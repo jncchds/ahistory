@@ -197,6 +197,41 @@ public sealed class ConnectionsViewModelTests
         Assert.Contains("stays in the archive", page.Status!, StringComparison.Ordinal);
     }
 
+    /// <summary>D40: opening a file signs in with what is stored, and never starts asking questions.</summary>
+    [Fact]
+    public async Task Opening_a_file_uses_the_stored_session_and_stops_when_there_is_none()
+    {
+        using var save = new TempSave();
+
+        var stored = SignedOn(save, new FakeConnection());
+        Assert.True(stored.CanFetch);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => stored.FetchAsync(1, 0));
+        Assert.True(stored.IsSignedIn);
+
+        var none = SignedOn(save, new FakeConnection("phone_number"));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => none.FetchAsync(1, 0));
+        Assert.Contains("Accounts page", error.Message, StringComparison.Ordinal);
+        Assert.False(none.IsSignedIn);
+        Assert.Null(none.Awaiting);
+        Assert.False(none.IsWorking);
+
+        none.IsEnabled = false;
+        Assert.False(none.CanFetch);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => none.FetchAsync(1, 0));
+    }
+
+    [Fact]
+    public void Leaving_files_on_Telegram_is_off_until_chosen_and_is_remembered()
+    {
+        using var save = new TempSave();
+        var page = SignedOn(save, new FakeConnection());
+
+        Assert.False(page.LeaveFiles);
+        page.LeaveFiles = true;
+
+        Assert.True(save.Settings().Load().Telegram.LeaveFiles);
+    }
+
     /// <summary>A page with an application saved and the connector on, ready to sign in.</summary>
     private static ConnectionsViewModel SignedOn(TempSave save, FakeConnection connection)
     {
