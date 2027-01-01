@@ -72,6 +72,10 @@ whose text changed between exports gains a revision rather than losing its origi
 export JSON is kept per message, so a parser gap is fixed by re-running rather than by asking you
 for a new export.
 
+**Attachments open from the conversation.** In the browser they show in the page; in the desktop app
+pictures, sound, video and PDFs open in the system's own programs, and other files are saved as a copy
+first. Files an export left out can be added later by importing it again with them present.
+
 **Group messages are stored once.** A contact's view is their DM thread unioned with the group
 messages they sent — with surrounding context, because an isolated group line reads as nonsense.
 The group itself is readable as a group on the Threads page: who was in it, whether or not they

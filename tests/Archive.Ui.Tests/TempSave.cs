@@ -40,6 +40,10 @@ internal sealed class TempSave : IDisposable
     internal ArchiveSearch Search { get; }
     internal ImportRunner Runner { get; }
 
+    /// <summary>What the desktop head gives its conversation pages, with a stand-in for the system.</summary>
+    internal Archive.Presentation.MessageAttachments Attachments(Archive.Presentation.IFileOpener opener) =>
+        new(new ArchiveAttachments(Database), MediaStore, opener);
+
     /// <summary>
     /// A folder watcher writing to a settings file of this save's own.
     /// </summary>

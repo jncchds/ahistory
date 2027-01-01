@@ -29,6 +29,19 @@
     <DataTemplate DataType="vm:AiSettingsViewModel"><views:AiSettingsView /></DataTemplate>
     <DataTemplate DataType="vm:AiStatsViewModel"><views:AiStatsView /></DataTemplate>
     <DataTemplate DataType="vm:DiaryViewModel"><views:DiaryView /></DataTemplate>
+
+    <!-- What a message carried, in either conversation page. A file the archive does not hold is a
+         normal state (§2): said in words, with the reason, and with nothing to press. -->
+    <DataTemplate DataType="vm:AttachmentItem">
+      <Panel Margin="0,2">
+        <Button Classes="attachment" IsVisible="{Binding HasFile}" Command="{Binding OpenCommand}"
+                ToolTip.Tip="{Binding Action}">
+          <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding Label}" />
+        </Button>
+        <TextBlock Classes="faint" TextWrapping="Wrap" IsVisible="{Binding !HasFile}"
+                   Text="{Binding MissingLabel}" />
+      </Panel>
+    </DataTemplate>
   </Application.DataTemplates>
 
   <Application.Styles>
@@ -162,6 +175,11 @@
 
     <Style Selector="Button:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource AccentMutedBrush}" />
+    </Style>
+
+    <Style Selector="Button.attachment">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Padding" Value="10,5" />
     </Style>
 
     <!-- The primary action on a page. Painted on the presenter rather than on the button,

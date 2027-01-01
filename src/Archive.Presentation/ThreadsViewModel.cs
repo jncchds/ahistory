@@ -26,7 +26,8 @@ public sealed partial class ThreadsViewModel(
     ArchiveQueries queries,
     ILogger<ThreadsViewModel>? logger = null,
     AiExclusions? exclusions = null,
-    AiState? state = null)
+    AiState? state = null,
+    MessageAttachments? attachments = null)
     : ViewModelBase(logger)
 {
     /// <summary>Whether this conversation can be left out of AI reading from here — only while AI is on.</summary>
@@ -185,8 +186,14 @@ public sealed partial class ThreadsViewModel(
 
         var (unix, id) = (_beforeUnix, _beforeId);
 
-        var page = await Task.Run(() => queries.ThreadMessages(thread.Id, PageSize, unix, id))
-            .ConfigureAwait(true);
+        var (page, files) = await Task.Run(() =>
+        {
+            var found = queries.ThreadMessages(thread.Id, PageSize, unix, id);
+
+            return (found, attachments?.Load(
+                found.Messages.Where(m => m.MediaCount > 0).Select(m => m.Id),
+                item => OpenAttachmentAsync(attachments, item)));
+        }).ConfigureAwait(true);
 
         // The page arrives newest-first and reads oldest-first, so it is reversed before the runs
         // of one speaker are worked out — a run is a property of reading order, not of fetch order.
@@ -201,13 +208,15 @@ public sealed partial class ThreadsViewModel(
 
         for (var i = 0; i < items.Count; i++)
         {
-            Messages.Insert(i, items[i]);
+            Messages.Insert(i, files is null
+                ? items[i]
+                : items[i] with { Attachments = [.. files[items[i].Row.Id]] });
         }
 
         if (boundary is not null && ordered.Length > 0)
         {
             Messages[items.Count] = ThreadMessageItem
-                .Build([boundary.Row], ordered[^1], isGroup)[0];
+                .Build([boundary.Row], ordered[^1], isGroup)[0] with { Attachments = boundary.Attachments };
         }
 
         _beforeUnix = page.NextBeforeUnix;

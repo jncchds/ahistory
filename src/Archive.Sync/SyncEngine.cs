@@ -151,7 +151,7 @@ public sealed class SyncEngine(
             // No transaction is open here, and that is the point: this call is a network round trip
             // and may sit in a flood wait for minutes.
             var page = await source
-                .ReadAsync(chat, cursor, uid => !store.KnownUids([uid]).Contains(uid), cancellationToken)
+                .ReadAsync(chat, cursor, store.WantsMedia, cancellationToken)
                 .ConfigureAwait(false);
 
             var stored = await StoreMediaAsync(page, cancellationToken).ConfigureAwait(false);
@@ -183,26 +183,31 @@ public sealed class SyncEngine(
         {
             for (var ordinal = 0; ordinal < message.Media.Count; ordinal++)
             {
-                var media = message.Media[ordinal];
-
-                if (media.Content is not { } content)
+                if (await StoreAsync(message.Media[ordinal], cancellationToken).ConfigureAwait(false) is { } file)
                 {
-                    continue;
+                    stored[(message.Uid, ordinal)] = file;
                 }
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                using var bytes = new MemoryStream(content, writable: false);
-
-                var result = await _mediaStore
-                    .PutAsync(bytes, Path.GetExtension(media.OriginalFilename ?? media.ExportPath))
-                    .ConfigureAwait(false);
-
-                stored[(message.Uid, ordinal)] = new StoredMedia(result.Hash, result.Extension, result.ByteSize);
             }
         }
 
         return stored;
+    }
+
+    /// <summary>Puts one downloaded attachment in the media store, or null when nothing was downloaded.</summary>
+    private async Task<StoredMedia?> StoreAsync(NormalizedMedia media, CancellationToken cancellationToken)
+    {
+        if (media.Content is not { } content)
+        {
+            return null;
+        }
+
+        using var bytes = new MemoryStream(content, writable: false);
+
+        var result = await _mediaStore
+            .PutAsync(bytes, Path.GetExtension(media.OriginalFilename ?? media.ExportPath), cancellationToken)
+            .ConfigureAwait(false);
+
+        return new StoredMedia(result.Hash, result.Extension, result.ByteSize);
     }
 
     /// <summary>Writes one page and the cursor that describes it, in one transaction.</summary>
@@ -223,17 +228,8 @@ public sealed class SyncEngine(
 
         foreach (var message in page.Messages)
         {
-            committer.Add(message, () =>
-            {
-                var files = new List<StoredMedia?>(message.Media.Count);
-
-                for (var ordinal = 0; ordinal < message.Media.Count; ordinal++)
-                {
-                    files.Add(stored.TryGetValue((message.Uid, ordinal), out var file) ? file : null);
-                }
-
-                return files;
-            });
+            committer.Add(
+                message, ordinal => stored.TryGetValue((message.Uid, ordinal), out var file) ? file : null);
         }
 
         // Even when a page brought nothing new, the cursor moved — otherwise the next run starts
@@ -356,7 +352,7 @@ public sealed class SyncEngine(
         SyncOptions options) : ILiveEvents
     {
         private readonly Lock _lock = new();
-        private readonly List<(RemoteChat Chat, NormalizedMessage Message)> _pending = [];
+        private readonly List<LiveMessage> _pending = [];
         private readonly HashSet<string> _included = [];
         private string? _state;
         private DateTimeOffset _includedRead = DateTimeOffset.MinValue;
@@ -385,28 +381,57 @@ public sealed class SyncEngine(
             }
         }
 
-        public Task OnMessageAsync(RemoteChat chat, NormalizedMessage message, CancellationToken cancellationToken = default)
+        public async Task OnMessageAsync(
+            RemoteChat chat, NormalizedMessage message, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(chat);
 
             if (!IsIncluded(chat.ChatId))
             {
-                return Task.CompletedTask;
+                return;
             }
+
+            // Before the lock and before any transaction, as a page's attachments are: hashing a
+            // video is not something to do while every other write in the app waits.
+            var live = await WithFilesAsync(chat, message, cancellationToken).ConfigureAwait(false);
 
             lock (_lock)
             {
-                _pending.Add((chat, message));
+                _pending.Add(live);
 
                 if (_pending.Count < options.LiveBatchSize)
                 {
-                    return Task.CompletedTask;
+                    return;
                 }
             }
 
             Flush();
+        }
 
-            return Task.CompletedTask;
+        /// <summary>Stores what the message carried, and lets go of the bytes.</summary>
+        private async Task<LiveMessage> WithFilesAsync(
+            RemoteChat chat, NormalizedMessage message, CancellationToken cancellationToken)
+        {
+            var media = message.Media.ToArray();
+            var files = new StoredMedia?[media.Length];
+
+            for (var i = 0; i < media.Length; i++)
+            {
+                try
+                {
+                    files[i] = await engine.StoreAsync(media[i], cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A full disk must not cost the message, or the connection it arrived on.
+                    engine._log.LogWarning(ex, "Could not store a live attachment; keeping the message without it.");
+                    media[i] = media[i] with { MissingReason = "could not be stored" };
+                }
+
+                media[i] = media[i] with { Content = null };
+            }
+
+            return new LiveMessage(chat, message with { Media = media }, files);
         }
 
         /// <summary>
@@ -472,7 +497,7 @@ public sealed class SyncEngine(
 
         private void Flush()
         {
-            (RemoteChat Chat, NormalizedMessage Message)[] batch;
+            LiveMessage[] batch;
             string? state;
 
             lock (_lock)
@@ -493,15 +518,11 @@ public sealed class SyncEngine(
 
                     committer.EnsureThread(chat.ChatId, chat.ThreadKind, chat.Title);
 
-                    var messages = group.Select(g => g.Message).ToArray();
+                    EnsureParticipants(committer, chat, group.First().Message.SentAtUnix);
 
-                    EnsureParticipants(committer, chat, messages[0].SentAtUnix);
-
-                    foreach (var message in messages)
+                    foreach (var live in group)
                     {
-                        // Media on a live message is downloaded by the source before it is handed
-                        // over, so there is nothing to resolve here.
-                        committer.Add(message, () => StoredFrom(message));
+                        committer.Add(live.Message, ordinal => live.Files[ordinal]);
                     }
                 }
 
@@ -514,7 +535,8 @@ public sealed class SyncEngine(
             }
         }
 
-        private static IReadOnlyList<StoredMedia?> StoredFrom(NormalizedMessage message) =>
-            [.. message.Media.Select(_ => (StoredMedia?)null)];
+        /// <summary>A message waiting to be written, and its files, which are already in the store.</summary>
+        private sealed record LiveMessage(
+            RemoteChat Chat, NormalizedMessage Message, IReadOnlyList<StoredMedia?> Files);
     }
 }

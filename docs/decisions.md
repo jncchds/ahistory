@@ -1251,3 +1251,36 @@ sentence in a property for the page to show and leaves it out of everything a lo
 
 Allm brings the providers' own client libraries. They are managed code, so D32 still holds: the AI
 half adds nothing native. `No_storage_project_takes_an_ai_dependency` now names Allm too.
+
+## D39 — Attachments open from a conversation, and a missing file can arrive later
+
+D7 said voice notes, videos and files open in the system's own programs. The desktop app never did
+it: a message said "1 attachment(s)" and there was nothing to press. Now each attachment is listed by
+what it is, and pressing it opens it. The web head already showed them in the page.
+
+**Only what gets looked at is opened.** Pictures, sound, video and PDF go to the system. Everything
+else is offered as "Save a copy…", for two reasons. Opening a `.bat` or a `.desktop` file runs it, and
+these files came from other people. And the stored file is the archive's only copy, filed under the
+hash of its bytes: an editor that saves over it breaks that. A picture viewer that can save is still
+able to; making the stored files read-only was left out because Windows then refuses to delete them.
+The list is one list for both heads (`AttachmentTypes`).
+
+**A missing file is filled in by importing again.** Attachments used to be looked at only for a new or
+edited message, so an export taken without media, or a folder still being copied, stayed without its
+files for good. A known message with a gap is now asked about, for that gap only:
+
+- A re-import of a complete archive still reads no attachment (D12).
+- A stored file is never replaced (P2), and a file still missing changes no row (P3).
+- The same rule covers a connected account. A message imported from an export without media gets its
+  files when the account is read over it.
+
+**A live message keeps its attachments.** The connector downloaded them and the live writer dropped
+them, recording "not found in export folder" for an export nobody made. Messages received that way
+are repaired when the account's next catch-up reads them again; ones an earlier catch-up has already
+passed are not.
+
+**A path in an export cannot leave the export.** `../../.ssh/id_rsa` as a photo's path would have
+copied that file into the archive. It is now counted as not found.
+
+**The reason a file is missing is shown as recorded**, rather than "not included in the export" for
+all of them.

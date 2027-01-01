@@ -176,6 +176,19 @@ public sealed partial class ImportViewModel(
         WatchStatus = "This folder will be read again whenever a new export changes it, while the app is open.";
     }
 
+    /// <summary>Imports the folder, and keeps it in sync if that worked.</summary>
+    /// <remarks>A folder that could not be read once would fail the same way every night.</remarks>
+    [RelayCommand]
+    private async Task ImportAndWatch()
+    {
+        await Import().ConfigureAwait(true);
+
+        if (Error is null)
+        {
+            Watch();
+        }
+    }
+
     [RelayCommand]
     private void Unwatch(WatchedFolder? folder)
     {

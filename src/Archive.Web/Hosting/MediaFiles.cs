@@ -1,46 +1,19 @@
 using Archive.Data;
 using Archive.Media;
+using Archive.Presentation;
 using Microsoft.Net.Http.Headers;
 
 namespace Archive.Web.Hosting;
 
 /// <summary>Serves what messages carried: photos, voice messages, files.</summary>
+/// <remarks>
+/// What opens in place is a list of what is allowed (<see cref="AttachmentTypes"/>), and everything
+/// else is handed over as a download. An HTML or SVG attachment opened from this address would run
+/// its script signed in as the owner, with the whole archive in reach. The type comes from that
+/// list too, never from what the export claimed the file was.
+/// </remarks>
 public static class MediaFiles
 {
-    /// <summary>
-    /// What a browser may open in place. Everything else is handed over as a download.
-    /// </summary>
-    /// <remarks>
-    /// The list is what is allowed rather than what is not, because these files came from other
-    /// people. An HTML or SVG attachment opened from this address would run its script signed in
-    /// as the owner, with the whole archive in reach. The type comes from here too, never from what
-    /// the export claimed the file was.
-    /// </remarks>
-    private static readonly Dictionary<string, string> Inline = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [".jpg"] = "image/jpeg",
-        [".jpeg"] = "image/jpeg",
-        [".png"] = "image/png",
-        [".gif"] = "image/gif",
-        [".webp"] = "image/webp",
-        [".bmp"] = "image/bmp",
-        [".avif"] = "image/avif",
-        [".mp4"] = "video/mp4",
-        [".m4v"] = "video/mp4",
-        [".webm"] = "video/webm",
-        [".mov"] = "video/quicktime",
-        [".3gp"] = "video/3gpp",
-        [".ogg"] = "audio/ogg",
-        [".oga"] = "audio/ogg",
-        [".opus"] = "audio/ogg",
-        [".mp3"] = "audio/mpeg",
-        [".m4a"] = "audio/mp4",
-        [".aac"] = "audio/aac",
-        [".wav"] = "audio/wav",
-        [".flac"] = "audio/flac",
-        [".amr"] = "audio/amr",
-    };
-
     public static string Url(string hash) => "/media/" + hash;
 
     /// <summary>How an attachment can be shown: "image", "audio", "video", or null for a download.</summary>
@@ -51,7 +24,7 @@ public static class MediaFiles
     {
         ArgumentNullException.ThrowIfNull(attachment);
 
-        if (attachment.Extension is null || !Inline.TryGetValue(attachment.Extension, out var type))
+        if (AttachmentTypes.InlineType(attachment.Extension) is not { } type)
         {
             return null;
         }
@@ -73,7 +46,7 @@ public static class MediaFiles
                 return Results.NotFound();
             }
 
-            var type = Inline.GetValueOrDefault(file.Extension ?? string.Empty);
+            var type = AttachmentTypes.InlineType(file.Extension);
             var headers = context.Response.Headers;
 
             // Asked about every time, and answered "unchanged" from the hash: a photo must not stay

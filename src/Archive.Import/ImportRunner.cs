@@ -162,11 +162,12 @@ public sealed class ImportRunner(
                 "Import {ImportId} finished in {ElapsedMs} ms ({Rate:F0} messages/sec): "
                 + "seen {Seen}, inserted {Inserted}, skipped {Skipped}, revised {Revised}, "
                 + "media stored {MediaStored}, deduplicated {MediaDeduplicated}, "
-                + "missing {MediaMissing}, not found {MediaNotFound}.",
+                + "missing {MediaMissing}, not found {MediaNotFound}, recovered {MediaRecovered}.",
                 committer.ImportId, stopwatch.ElapsedMilliseconds,
                 seconds > 0 ? stats.MessagesSeen / seconds : 0,
                 stats.MessagesSeen, stats.MessagesInserted, stats.MessagesSkipped, stats.MessagesRevised,
-                stats.MediaStored, stats.MediaDeduplicated, stats.MediaMissing, stats.MediaNotFound);
+                stats.MediaStored, stats.MediaDeduplicated, stats.MediaMissing, stats.MediaNotFound,
+                stats.MediaRecovered);
 
             // Referenced but absent files mean the export folder was moved or partially copied,
             // which silently costs attachments. Worth noticing without failing the import.
@@ -315,17 +316,7 @@ public sealed class ImportRunner(
             // Media is resolved lazily: the committer only asks when the message is genuinely
             // new or changed. On a re-import that is almost never, which is the difference
             // between re-hashing a whole media folder and touching none of it.
-            committer.Add(message, () =>
-            {
-                var stored = new List<StoredMedia?>(message.Media.Count);
-
-                foreach (var media in message.Media)
-                {
-                    stored.Add(Store(media));
-                }
-
-                return stored;
-            });
+            committer.Add(message, ordinal => Store(message.Media[ordinal]));
 
             onProgress?.Invoke(new ImportProgress(
                 _currentChat, committer.Stats.MessagesSeen, committer.Stats.MessagesInserted));
@@ -358,9 +349,9 @@ public sealed class ImportRunner(
                     .GetAwaiter().GetResult());
             }
 
-            var path = Path.Combine(exportFolder, media.ExportPath.Replace('/', Path.DirectorySeparatorChar));
+            var path = ExportPath.Inside(exportFolder, media.ExportPath);
 
-            if (!File.Exists(path))
+            if (path is null || !File.Exists(path))
             {
                 committer.Stats.MediaNotFound++;
 

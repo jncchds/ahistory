@@ -64,6 +64,30 @@ public abstract partial class ViewModelBase(ILogger? logger = null) : Observable
     /// </remarks>
     public virtual Task RefreshAsync() => Task.CompletedTask;
 
+    /// <summary>Opens an attachment, and says so on the page when it could not be.</summary>
+    /// <remarks>
+    /// Not <see cref="RunAsync"/>: a save dialog can stay open for minutes, and the page is not
+    /// busy meanwhile. The log gets the kind of failure only. An I/O error here names the file the
+    /// user was saving to, which is usually the name somebody sent it with (P6).
+    /// </remarks>
+    protected async Task OpenAttachmentAsync(MessageAttachments attachments, AttachmentItem item)
+    {
+        ArgumentNullException.ThrowIfNull(attachments);
+
+        Error = null;
+
+        try
+        {
+            await attachments.OpenAsync(item).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning("{Page} could not open an attachment: {ErrorType}.", GetType().Name, ex.GetType().Name);
+
+            Error = ex.Message;
+        }
+    }
+
     /// <summary>
     /// Runs work off the UI thread and reports failure rather than tearing the app down.
     /// </summary>

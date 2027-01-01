@@ -111,8 +111,8 @@
         <Button Content="Import" Command="{Binding ImportCommand}" IsEnabled="{Binding CanImport}" />
         <!-- The answers above — format, source, your account — are exactly what a scheduled
              re-import would otherwise have to ask again. -->
-        <Button Content="Import and keep watching" Command="{Binding WatchCommand}"
-                IsVisible="{Binding CanWatchThisFolder}" />
+        <Button Content="Import and keep watching" Command="{Binding ImportAndWatchCommand}"
+                IsEnabled="{Binding CanImport}" IsVisible="{Binding CanWatchThisFolder}" />
         <ProgressBar IsIndeterminate="True" Width="140" VerticalAlignment="Center"
                      IsVisible="{Binding IsImporting}" />
       </StackPanel>
@@ -142,6 +142,8 @@
                      Text="{Binding Result.MessagesRevised, StringFormat='{}{0:N0} edited since the last export'}" />
           <TextBlock Classes="subtle"
                      Text="{Binding Result.MediaStored, StringFormat='{}{0:N0} media files stored'}" />
+          <TextBlock Classes="subtle" IsVisible="{Binding Result.MediaRecovered}"
+                     Text="{Binding Result.MediaRecovered, StringFormat='{}{0:N0} missing files added to messages already here'}" />
           <TextBlock Classes="subtle"
                      Text="{Binding Result.MediaMissing, StringFormat='{}{0:N0} attachments not included in the export'}" />
         </StackPanel>

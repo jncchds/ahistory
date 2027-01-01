@@ -5,6 +5,7 @@ namespace Archive.Data;
 /// <summary>A file a message carried, or the record that it carried one the export left out.</summary>
 /// <param name="Hash">Null when the export did not include the file, which is a normal state.</param>
 /// <param name="Kind">What the platform called it: photo, voice, sticker and so on. Null when there is no file.</param>
+/// <param name="MissingReason">Why there is no file, as the importer or the connector recorded it.</param>
 public sealed record AttachmentRow(
     long MessageId,
     long Ordinal,
@@ -16,7 +17,8 @@ public sealed record AttachmentRow(
     long? DurationSeconds,
     long? ByteSize,
     string? FileName,
-    string? StickerEmoji);
+    string? StickerEmoji,
+    string? MissingReason = null);
 
 /// <summary>A stored file, as something to be served.</summary>
 public sealed record StoredFile(string Hash, string? Extension, string? FileName);
@@ -51,7 +53,7 @@ public sealed class ArchiveAttachments(Database database)
         command.CommandText = """
             SELECT mm.message_id, mm.ordinal, mm.media_hash, me.media_kind, me.extension,
                    me.width, me.height, me.duration_seconds, me.byte_size,
-                   mm.original_filename, mm.sticker_emoji
+                   mm.original_filename, mm.sticker_emoji, mm.missing_reason
             FROM message_media mm
             LEFT JOIN media me ON me.hash = mm.media_hash
             WHERE mm.message_id IN (SELECT value FROM json_each($ids))
@@ -75,7 +77,8 @@ public sealed class ArchiveAttachments(Database database)
                 reader.IsDBNull(7) ? null : reader.GetInt64(7),
                 reader.IsDBNull(8) ? null : reader.GetInt64(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.IsDBNull(10) ? null : reader.GetString(10)));
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.IsDBNull(11) ? null : reader.GetString(11)));
         }
 
         return attachments;

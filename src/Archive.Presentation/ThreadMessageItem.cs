@@ -15,6 +15,12 @@ namespace Archive.Presentation;
 /// </param>
 public sealed record ThreadMessageItem(MessageRow Row, bool ShowsSender, bool ShowsAvatar)
 {
+    /// <summary>What it carried. Empty where the head has no way to open a file, and for plain text.</summary>
+    public IReadOnlyList<AttachmentItem> Attachments { get; init; } = [];
+
+    /// <summary>Whether all there is to say is how many files there were.</summary>
+    public bool ShowsAttachmentCount => Row.MediaCount > 0 && Attachments.Count == 0;
+
     /// <summary>Yours on the right, everyone else's on the left.</summary>
     public bool IsOutgoing => Row.FromOwner;
 

@@ -294,6 +294,23 @@ public sealed class ImportViewModelTests
         Assert.Contains("unchanged", page.WatchStatus!, StringComparison.Ordinal);
     }
 
+    /// <summary>The button says both, so it does both. It once only watched.</summary>
+    [Fact]
+    public async Task Import_and_keep_watching_imports_as_well()
+    {
+        using var save = new TempSave();
+        using var watcher = save.Watcher();
+
+        var page = new ImportViewModel(
+            save.Runner, new FakeFolderPicker(save.WriteSampleExport()), logger: null, watcher);
+
+        await page.BrowseCommand.ExecuteAsync(null);
+        await page.ImportAndWatchCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, save.Queries.Summary().Messages);
+        Assert.Single(page.WatchedFolders);
+    }
+
     [Fact]
     public async Task A_folder_can_stop_being_watched()
     {

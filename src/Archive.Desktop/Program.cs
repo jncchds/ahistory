@@ -110,6 +110,11 @@ internal static class Program
 
         services.AddArchive(options, database);
         services.AddSingleton<IFolderPicker, StorageFolderPicker>();
+
+        // Only here: the conversation pages take it when it exists, and in a browser the page
+        // itself shows the file.
+        services.AddSingleton<IFileOpener, SystemFileOpener>();
+        services.AddSingleton<MessageAttachments>();
         services.AddSingleton<IUiThread, AvaloniaUiThread>();
 
         // Pages are singletons: they hold the reader's place — which conversation is open, how
@@ -172,11 +177,8 @@ internal static class Program
             Avalonia.Threading.Dispatcher.UIThread.Post(async () => await window.ReloadAsync());
         };
 
-        if (watcher.Folders.Count == 0)
-        {
-            return;
-        }
-
+        // Started with or without folders, so the first one added is watched from that moment rather
+        // than from the next launch.
         log.LogInformation("Watching {Count} folder(s) for new exports.", watcher.Folders.Count);
 
         watcher.Start();

@@ -45,6 +45,12 @@ public sealed partial class MessageItem(PersonMessageRow row, Func<long, Task<IR
 {
     public PersonMessageRow Row { get; } = row;
 
+    /// <summary>What it carried. Empty where the head has no way to open a file, and for plain text.</summary>
+    public IReadOnlyList<AttachmentItem> Attachments { get; init; } = [];
+
+    /// <summary>Whether all there is to say is how many files there were.</summary>
+    public bool ShowsAttachmentCount => Row.MediaCount > 0 && Attachments.Count == 0;
+
     /// <summary>Messages either side of this one in its own thread, once asked for.</summary>
     public ObservableCollection<PersonMessageRow> Context { get; } = [];
 

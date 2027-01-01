@@ -224,6 +224,96 @@ public sealed class ImportRunnerTests
     }
 
     /// <summary>
+    /// A folder imported before its files finished copying, or exported again with media this time.
+    /// </summary>
+    [Fact]
+    public void Files_that_turn_up_later_are_added_by_importing_again()
+    {
+        using var save = new TempSave();
+        var folder = save.ExportFolder("forwards");
+
+        Exports.Forwards().Write(folder);
+        var first = save.Import(folder);
+
+        Assert.Equal(4, first.MediaNotFound);
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
+
+        Exports.WriteForwards(folder);
+        var second = save.Import(folder);
+
+        Assert.Equal(0, second.MessagesInserted);
+        Assert.Equal(0, second.MessagesRevised);
+        Assert.Equal(4, second.MediaRecovered);
+        Assert.Equal(0, save.Scalar<long>(
+            "SELECT count(*) FROM message_media WHERE media_hash IS NULL OR missing_reason IS NOT NULL;"));
+
+        // P3 still holds once nothing is missing.
+        var before = save.Digest();
+        Assert.Equal(0, save.Import(folder).MediaRecovered);
+        Assert.Equal(before, save.Digest());
+    }
+
+    /// <summary>P2: only a gap is filled. A stored file is never swapped for a different one.</summary>
+    [Fact]
+    public void A_file_already_stored_is_not_replaced_by_importing_again()
+    {
+        using var save = new TempSave();
+        var folder = Exports.WriteForwards(save.ExportFolder("forwards"));
+
+        save.Import(folder);
+        var before = save.Digest();
+
+        foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".json", StringComparison.Ordinal)))
+        {
+            File.WriteAllText(file, "something else");
+        }
+
+        save.Import(folder);
+
+        Assert.Equal(before, save.Digest());
+    }
+
+    /// <summary>
+    /// The path comes out of the export, which may be someone else's file. It must not be able to
+    /// name one outside its own folder.
+    /// </summary>
+    [Theory]
+    [InlineData("../secret.txt")]
+    [InlineData("photos/../../secret.txt")]
+    [InlineData("../export-old/secret.txt")]
+    public void A_path_that_leaves_the_export_folder_is_not_read(string path)
+    {
+        using var save = new TempSave();
+        var folder = save.ExportFolder("export");
+        var outside = Path.GetFullPath(Path.Combine(folder, path));
+
+        Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+        File.WriteAllText(outside, "not part of the export");
+
+        var stats = save.Import("export", Telegram(path));
+
+        Assert.Equal(1, stats.MessagesInserted);
+        Assert.Equal(1, stats.MediaNotFound);
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
+    }
+
+    [Fact]
+    public void An_absolute_path_in_an_export_is_not_read()
+    {
+        using var save = new TempSave();
+        var outside = Path.Combine(save.ExportFolder("elsewhere"), "secret.txt");
+        File.WriteAllText(outside, "not part of the export");
+
+        Assert.Equal(1, save.Import("export", Telegram(outside)).MediaNotFound);
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
+    }
+
+    private static Archive.Import.Synthetic.TelegramExportBuilder Telegram(string photo) =>
+        Archive.Import.Synthetic.TelegramExportBuilder.OneChat("Sam Ruiz", "personal_chat", 100, c => c
+            .Message(1, DateTimeOffset.FromUnixTimeSeconds(1554221523),
+                Archive.Import.Synthetic.TelegramAccount.User(5001, "Sam Ruiz"), "look", m => m.Photo(photo)));
+
+    /// <summary>
     /// §2: a missing photo must not cost you the message it was attached to.
     /// </summary>
     [Fact]

@@ -113,6 +113,10 @@
                 <li>@result.MessagesSkipped.ToString("N0") already present</li>
                 <li>@result.MessagesRevised.ToString("N0") edited since the last export</li>
                 <li>@result.MediaStored.ToString("N0") media files stored</li>
+                @if (result.MediaRecovered > 0)
+                {
+                    <li>@result.MediaRecovered.ToString("N0") missing files added to messages already here</li>
+                }
                 <li>@result.MediaMissing.ToString("N0") attachments not included in the export</li>
             </ul>
         </div>
@@ -178,14 +182,5 @@
         })
         : Task.CompletedTask;
 
-    private Task ImportAndWatch() => Do(async () =>
-    {
-        await Model.ImportCommand.ExecuteAsync(null);
-
-        // A folder that could not be read once would fail the same way every night.
-        if (Model.Error is null)
-        {
-            Model.WatchCommand.Execute(null);
-        }
-    });
+    private Task ImportAndWatch() => Do(() => Model.ImportAndWatchCommand.ExecuteAsync(null));
 }

@@ -21,6 +21,9 @@ public sealed record ImportStats
     public long MediaMissing { get; set; }
     public long MediaNotFound { get; set; }
 
+    /// <summary>Files added to messages that were already here without them.</summary>
+    public long MediaRecovered { get; set; }
+
     /// <summary>Stored messages the platform reported deleted during this run. Kept, and marked (P2).</summary>
     public long MessagesDeleted { get; set; }
 
@@ -28,5 +31,6 @@ public sealed record ImportStats
         $"seen {MessagesSeen}, inserted {MessagesInserted}, skipped {MessagesSkipped}, "
         + $"revised {MessagesRevised}, threads +{ThreadsNew}, identities +{IdentitiesNew}, "
         + $"media stored {MediaStored} / deduped {MediaDeduplicated} / missing {MediaMissing}"
+        + (MediaRecovered > 0 ? $", added to messages already here {MediaRecovered}" : string.Empty)
         + (MessagesDeleted > 0 ? $", deleted on the platform {MessagesDeleted}" : string.Empty);
 }

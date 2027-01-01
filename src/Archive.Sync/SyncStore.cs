@@ -209,45 +209,32 @@ public sealed class SyncStore(Database database)
     }
 
     /// <summary>
-    /// Which of these messages the archive already has.
+    /// Whether this message's attachments are worth downloading: it is not in the archive, or it is
+    /// there without one of its files.
     /// </summary>
     /// <remarks>
-    /// Asked once per page, before anything is downloaded: an attachment on a message that is
-    /// already stored is a download nobody needs, and on a re-read of a long chat that is almost
-    /// all of them.
+    /// Asked before anything is downloaded: an attachment that is already stored is a download
+    /// nobody needs, and on a re-read of a long chat that is almost all of them. A message imported
+    /// from an export taken without media is the exception, and the account is the one place its
+    /// files can still come from.
     /// </remarks>
-    public HashSet<string> KnownUids(IReadOnlyCollection<string> uids)
+    public bool WantsMedia(string uid)
     {
-        ArgumentNullException.ThrowIfNull(uids);
-
-        var known = new HashSet<string>(StringComparer.Ordinal);
-
-        if (uids.Count == 0)
-        {
-            return known;
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(uid);
 
         using var connection = _database.Open();
         using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT NOT EXISTS (
+                SELECT 1 FROM message AS m
+                WHERE m.uid = $uid
+                  AND NOT EXISTS (
+                      SELECT 1 FROM message_media AS mm
+                      WHERE mm.message_id = m.id AND mm.media_hash IS NULL));
+            """;
+        command.Parameters.AddWithValue("$uid", uid);
 
-        var names = uids.Select((_, i) => "$u" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-        command.CommandText = $"SELECT uid FROM message WHERE uid IN ({string.Join(", ", names)});";
-
-        var index = 0;
-
-        foreach (var uid in uids)
-        {
-            command.Parameters.AddWithValue(names[index++], uid);
-        }
-
-        using var reader = command.ExecuteReader();
-
-        while (reader.Read())
-        {
-            known.Add(reader.GetString(0));
-        }
-
-        return known;
+        return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
 
     /// <summary>

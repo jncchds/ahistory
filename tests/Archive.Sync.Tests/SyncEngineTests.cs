@@ -225,6 +225,65 @@ public sealed class SyncEngineTests
     }
 
     /// <summary>
+    /// A live photo is downloaded by the source and has to reach the store. It was once dropped
+    /// between the two, and the message said the file was missing from an export nobody made.
+    /// </summary>
+    [Fact]
+    public async Task A_photo_that_arrives_while_connected_is_stored_with_its_message()
+    {
+        using var save = new TempSave();
+
+        var source = new FakeSource().WithChat(Dm("5001", "Sam"));
+        var engine = new SyncEngine(save.Database, save.MediaStore);
+
+        var first = await engine.SyncAsync(source);
+        new SyncStore(save.Database).Decide(first.SourceId, "5001", "include");
+
+        source.Live(events => events.OnMessageAsync(Dm("5001", "Sam"), Message("5001", 7, "look", withPhoto: true)));
+
+        await engine.FollowAsync(source);
+
+        var hash = save.Scalar<string>("SELECT media_hash FROM message_media WHERE missing_reason IS NULL;");
+
+        Assert.True(save.MediaStore.Exists(hash!, ".jpg"));
+    }
+
+    /// <summary>
+    /// A message can be here without its photo: imported from an export taken without media, or
+    /// received by a version that lost it. Reading the account again is what brings the file.
+    /// </summary>
+    [Fact]
+    public async Task A_message_stored_without_its_photo_gets_it_from_the_account()
+    {
+        using var save = new TempSave();
+
+        var source = new FakeSource().WithChat(Dm("5001", "Sam"), WithoutFiles(Message("5001", 1, "look", withPhoto: true)));
+        var engine = new SyncEngine(save.Database, save.MediaStore);
+
+        var first = await engine.SyncAsync(source);
+        new SyncStore(save.Database).Decide(first.SourceId, "5001", "include");
+        await engine.SyncAsync(source);
+
+        Assert.Equal(0, save.Scalar<long>("SELECT count(*) FROM media;"));
+
+        source.Reset();
+        source.Replace("5001", Message("5001", 1, "look", withPhoto: true));
+        new SyncStore(save.Database).ForgetCursors(first.SourceId);
+
+        var again = await engine.SyncAsync(source);
+
+        Assert.Equal([true], source.MediaAnswers);
+        Assert.Equal(1, again.Stats.MediaRecovered);
+        Assert.Equal(0, again.Stats.MessagesInserted);
+        Assert.Equal(1, save.Scalar<long>("SELECT count(*) FROM message_media WHERE media_hash IS NOT NULL;"));
+    }
+
+    private static NormalizedMessage WithoutFiles(NormalizedMessage message) => message with
+    {
+        Media = [.. message.Media.Select(m => m with { MissingReason = "photos are not being downloaded", Content = null })],
+    };
+
+    /// <summary>
     /// P2 in the one place it is most tempting to break: the platform deleted it, so the archive
     /// says so and keeps every word.
     /// </summary>
@@ -314,6 +373,8 @@ public sealed class SyncEngineTests
         }
 
         internal void Add(string chatId, NormalizedMessage message) => _messages[chatId].Add(message);
+
+        internal void Replace(string chatId, params NormalizedMessage[] messages) => _messages[chatId] = [.. messages];
 
         internal void Live(Func<ILiveEvents, Task> live) => _live = live;
 

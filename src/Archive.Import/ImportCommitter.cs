@@ -337,15 +337,16 @@ public sealed class ImportCommitter : IDisposable
     /// <param name="message">The normalized message.</param>
     /// <param name="resolveMedia">
     /// Produces content hashes for the message's attachments, aligned by index with
-    /// <see cref="NormalizedMessage.Media"/>. Null entries mean the file was not stored — either
-    /// the export omitted it, or it was referenced but absent from the folder.
+    /// <see cref="NormalizedMessage.Media"/>, asked for by position. Null means the file was not
+    /// stored — either the export omitted it, or it was referenced but absent from the folder.
     ///
     /// Deliberately a callback, not a list. Storing a file means reading and hashing every byte
     /// of it, and on a re-import almost every message is already known, so resolving eagerly
     /// would re-hash an entire media folder to discover there was nothing to do. It is invoked
-    /// only when the message is actually new or its content changed.
+    /// only when the message is actually new or its content changed, or for the one attachment
+    /// the archive knows of and has no file for.
     /// </param>
-    public void Add(NormalizedMessage message, Func<IReadOnlyList<StoredMedia?>> resolveMedia)
+    public void Add(NormalizedMessage message, Func<int, StoredMedia?> resolveMedia)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(resolveMedia);
@@ -361,7 +362,7 @@ public sealed class ImportCommitter : IDisposable
         if (isFirst)
         {
             Stats.MessagesInserted++;
-            InsertMedia(messageId.Id, message, resolveMedia());
+            InsertMedia(messageId.Id, message, resolveMedia);
             InsertReactions(messageId.Id, message);
         }
         else
@@ -372,7 +373,11 @@ public sealed class ImportCommitter : IDisposable
             // An unchanged one — the overwhelming majority on re-import — does not.
             if (messageId.WasRevised)
             {
-                InsertMedia(messageId.Id, message, resolveMedia());
+                InsertMedia(messageId.Id, message, resolveMedia);
+            }
+            else if (message.Media.Count > 0)
+            {
+                FillMissingMedia(messageId.Id, message, resolveMedia);
             }
         }
 
@@ -700,47 +705,108 @@ public sealed class ImportCommitter : IDisposable
         }
     }
 
-    private void InsertMedia(long messageId, NormalizedMessage message, IReadOnlyList<StoredMedia?> stored)
+    private void InsertMedia(long messageId, NormalizedMessage message, Func<int, StoredMedia?> resolve)
     {
         for (var ordinal = 0; ordinal < message.Media.Count; ordinal++)
         {
-            var media = message.Media[ordinal];
-            var file = ordinal < stored.Count ? stored[ordinal] : null;
+            InsertAttachment(messageId, ordinal, message.Media[ordinal], resolve(ordinal));
+        }
+    }
 
-            if (file is { } present)
+    /// <summary>
+    /// Adds the files of a message that is already here and was stored without them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An export taken without media, a folder whose photos had not finished copying, a download
+    /// skipped by a size limit: each used to be permanent, because a known message was never looked
+    /// at again and the same export with its files present changed nothing.
+    /// </para>
+    /// <para>
+    /// Only what is missing is resolved, so the promise behind the callback holds: a re-import of a
+    /// complete archive still reads no file. And only a gap is filled. A file that is stored is
+    /// never replaced (P2), and an attachment still absent leaves its row exactly as it was (P3).
+    /// </para>
+    /// </remarks>
+    private void FillMissingMedia(long messageId, NormalizedMessage message, Func<int, StoredMedia?> resolve)
+    {
+        foreach (var ordinal in MissingOrdinals(messageId))
+        {
+            // Nothing to look for when this export left it out as well. Resolving it would only
+            // count the same omission again on every re-import.
+            if (ordinal >= message.Media.Count || message.Media[ordinal].MissingReason is not null)
             {
-                Execute("""
-                    INSERT INTO media (hash, byte_size, mime, extension, media_kind, width, height,
-                                       duration_seconds, first_import_id, created_utc)
-                    VALUES ($hash, $size, $mime, $extension, $kind, $width, $height, $duration, $import, $now)
-                    ON CONFLICT (hash) DO NOTHING;
-                    """,
-                    ("$hash", present.Hash),
-                    ("$size", present.ByteSize),
-                    ("$mime", media.Mime),
-                    ("$extension", present.Extension),
-                    ("$kind", media.MediaKind),
-                    ("$width", media.Width),
-                    ("$height", media.Height),
-                    ("$duration", media.DurationSeconds),
-                    ("$import", _importId),
-                    ("$now", _nowUtc));
+                continue;
             }
 
-            Execute("""
-                INSERT INTO message_media (message_id, ordinal, media_hash, export_path, original_filename,
-                                           missing_reason, sticker_emoji)
-                VALUES ($message, $ordinal, $hash, $path, $filename, $missing, $emoji)
-                ON CONFLICT (message_id, ordinal) DO NOTHING;
-                """,
-                ("$message", messageId),
-                ("$ordinal", ordinal),
-                ("$hash", file?.Hash),
-                ("$path", media.ExportPath),
-                ("$filename", media.OriginalFilename),
-                ("$missing", media.MissingReason ?? (file is null ? "not found in export folder" : null)),
-                ("$emoji", media.StickerEmoji));
+            if (resolve(ordinal) is { } file)
+            {
+                InsertAttachment(messageId, ordinal, message.Media[ordinal], file);
+                Stats.MediaRecovered++;
+            }
         }
+    }
+
+    private List<int> MissingOrdinals(long messageId)
+    {
+        using var command = NewCommand(
+            "SELECT ordinal FROM message_media WHERE message_id = $message AND media_hash IS NULL ORDER BY ordinal;");
+        Bind(command, ("$message", messageId));
+
+        var ordinals = new List<int>();
+        using var reader = command.ExecuteReader();
+
+        while (reader.Read())
+        {
+            ordinals.Add(reader.GetInt32(0));
+        }
+
+        return ordinals;
+    }
+
+    private void InsertAttachment(long messageId, int ordinal, NormalizedMedia media, StoredMedia? file)
+    {
+        if (file is { } present)
+        {
+            Execute("""
+                INSERT INTO media (hash, byte_size, mime, extension, media_kind, width, height,
+                                   duration_seconds, first_import_id, created_utc)
+                VALUES ($hash, $size, $mime, $extension, $kind, $width, $height, $duration, $import, $now)
+                ON CONFLICT (hash) DO NOTHING;
+                """,
+                ("$hash", present.Hash),
+                ("$size", present.ByteSize),
+                ("$mime", media.Mime),
+                ("$extension", present.Extension),
+                ("$kind", media.MediaKind),
+                ("$width", media.Width),
+                ("$height", media.Height),
+                ("$duration", media.DurationSeconds),
+                ("$import", _importId),
+                ("$now", _nowUtc));
+        }
+
+        // The update fires for one case only: a row that had no file, and now there is one. The path
+        // moves with it, because it names where the stored file came from.
+        Execute("""
+            INSERT INTO message_media (message_id, ordinal, media_hash, export_path, original_filename,
+                                       missing_reason, sticker_emoji)
+            VALUES ($message, $ordinal, $hash, $path, $filename, $missing, $emoji)
+            ON CONFLICT (message_id, ordinal) DO UPDATE SET
+                media_hash        = excluded.media_hash,
+                export_path       = excluded.export_path,
+                original_filename = coalesce(message_media.original_filename, excluded.original_filename),
+                missing_reason    = NULL,
+                sticker_emoji     = coalesce(message_media.sticker_emoji, excluded.sticker_emoji)
+            WHERE message_media.media_hash IS NULL AND excluded.media_hash IS NOT NULL;
+            """,
+            ("$message", messageId),
+            ("$ordinal", ordinal),
+            ("$hash", file?.Hash),
+            ("$path", media.ExportPath),
+            ("$filename", media.OriginalFilename),
+            ("$missing", media.MissingReason ?? (file is null ? "not found in export folder" : null)),
+            ("$emoji", media.StickerEmoji));
     }
 
     private void InsertReactions(long messageId, NormalizedMessage message)

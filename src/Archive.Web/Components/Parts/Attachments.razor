@@ -9,7 +9,7 @@ else
     {
         if (item.Hash is null)
         {
-            <span class="faint">@(item.StickerEmoji is { } missing ? missing + " " : null)@(item.FileName ?? "attachment") — not included in the export</span>
+            <span class="faint">@AttachmentTypes.Name(item) — @AttachmentTypes.WhyMissing(item)</span>
             continue;
         }
 

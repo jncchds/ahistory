@@ -18,7 +18,8 @@ public sealed partial class PersonViewModel(
     ArchiveQueries queries,
     PersonConversation conversation,
     ILogger<PersonViewModel>? logger = null,
-    FactsPanelViewModel? facts = null)
+    FactsPanelViewModel? facts = null,
+    MessageAttachments? attachments = null)
     : ViewModelBase(logger)
 {
     private const int PageSize = 100;
@@ -329,8 +330,13 @@ public sealed partial class PersonViewModel(
 
         try
         {
-            var page = await Task
-                .Run(() => conversation.Page(personId, PageSize, beforeUnix, beforeId, inclusive))
+            var (page, files) = await Task
+                .Run(() =>
+                {
+                    var found = conversation.Page(personId, PageSize, beforeUnix, beforeId, inclusive);
+
+                    return (found, FilesOf(found.Messages));
+                })
                 .ConfigureAwait(true);
 
             // The page arrives newest-first; the view reads oldest-first. Building the page in
@@ -352,7 +358,7 @@ public sealed partial class PersonViewModel(
                     }
                 }
 
-                prepared.Add(new MessageItem(message, LoadContextAsync));
+                prepared.Add(Item(message, files));
                 _oldestLoadedUnix = message.SentAtUnix;
             }
 
@@ -396,8 +402,13 @@ public sealed partial class PersonViewModel(
 
         try
         {
-            var page = await Task
-                .Run(() => conversation.PageAfter(personId, afterUnix, afterId, PageSize))
+            var (page, files) = await Task
+                .Run(() =>
+                {
+                    var found = conversation.PageAfter(personId, afterUnix, afterId, PageSize);
+
+                    return (found, FilesOf(found.Messages));
+                })
                 .ConfigureAwait(true);
 
             // This page arrives in reading order already, so it goes on the end as it comes.
@@ -413,7 +424,7 @@ public sealed partial class PersonViewModel(
                     }
                 }
 
-                Items.Add(new MessageItem(message, LoadContextAsync));
+                Items.Add(Item(message, files));
                 _newestLoadedUnix = message.SentAtUnix;
             }
 
@@ -434,6 +445,15 @@ public sealed partial class PersonViewModel(
 
         await MarkUnreadAsync().ConfigureAwait(true);
     }
+
+    /// <summary>What a page of messages carried, or null where the head cannot open files.</summary>
+    private ILookup<long, AttachmentItem>? FilesOf(IReadOnlyList<PersonMessageRow> messages) =>
+        attachments?.Load(
+            messages.Where(m => m.MediaCount > 0).Select(m => m.Id),
+            item => OpenAttachmentAsync(attachments, item));
+
+    private MessageItem Item(PersonMessageRow message, ILookup<long, AttachmentItem>? files) =>
+        new(message, LoadContextAsync) { Attachments = files is null ? [] : [.. files[message.Id]] };
 
     private Task<IReadOnlyList<PersonMessageRow>> LoadContextAsync(long messageId) =>
         Task.Run(() => conversation.Context(messageId));
