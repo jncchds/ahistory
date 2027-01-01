@@ -2,14 +2,16 @@ name: Release
 
 # Building a release/x.y.z branch produces standalone builds for every platform.
 #
-# Pushing release/0.1.0 tests on all three platforms, packages every RID, and publishes a
-# GitHub release tagged v0.1.0 with the builds attached. The web version then goes to Docker Hub.
+# Pushing release/0.1.0 publishes a GitHub release tagged v0.1.0. Each platform is tested, packaged
+# and added to it on its own, and the web version goes to Docker Hub on its own.
+#
+# What is new goes in docs/releases/0.1.0.md, if there is one.
 #
 # Release branches only. Nothing here runs on main — main is for CI.
 #
-# Note that the tag is created from the branch as it stands at that moment, so pushing again to a
-# release branch will try to release the same version twice. Bump the version, or delete the tag
-# and release first.
+# Pushing again to a release branch whose version is already out is refused: its downloads would come
+# from two different commits. Bump the version, or delete the tag and release first. Re-running a
+# failed job is fine.
 on:
   push:
     branches: ['release/**']
@@ -65,46 +67,46 @@ jobs:
 
           echo "Building $VERSION"
 
-  test:
-    name: test
+      - name: Refuse a version that is already out
+        env:
+          VERSION: ${{ steps.derive.outputs.version }}
+        run: |
+          TAGGED="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$VERSION" | cut -f1)"
+
+          if [ -n "$TAGGED" ] && [ "$TAGGED" != "$GITHUB_SHA" ]; then
+            echo "::error::v$VERSION was released from $TAGGED. Bump the version."
+            exit 1
+          fi
+
+  # One job per platform, and none waits for another: it runs the tests, packages what passed them, and
+  # adds its own downloads to the release. GitHub drops a job when it has no machine for it, which
+  # macOS runs into most, and that must not hold back the platforms that are ready. Re-running the
+  # dropped job later adds what is missing.
+  platform:
+    name: ${{ matrix.name }}
     needs: version
     runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          global-json-file: global.json
-
-      # Nothing is packaged before the tests pass on every platform it is packaged for.
-      - name: Test
-        run: dotnet test Ahistory.slnx -c Release --filter "Category!=Perf"
-
-  package:
-    name: ${{ matrix.rid }}
-    needs: [version, test]
-    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      packages: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - rid: win-x64
+          - name: windows
             os: windows-latest
-            archive: zip
-          - rid: linux-x64
+            rids: win-x64
+          - name: linux
             os: ubuntu-latest
-            archive: tar
-          - rid: osx-x64
+            rids: linux-x64
+          # Both Mac builds on one machine: they are the scarce ones.
+          - name: macos
             os: macos-latest
-            archive: tar
-          - rid: osx-arm64
-            os: macos-latest
-            archive: tar
+            rids: osx-x64 osx-arm64
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      RIDS: ${{ matrix.rids }}
 
     steps:
       - uses: actions/checkout@v5
@@ -112,20 +114,26 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+
+      # Nothing is packaged before the tests pass on the platform it is packaged for.
+      - name: Test
+        run: dotnet test Ahistory.slnx -c Release --filter "Category!=Perf"
 
       - name: Publish
         shell: bash
         # Self-contained and untrimmed: EF Core's reflection does not survive trimming
         # (decisions.md D1), so the size is the price of the app running with no .NET installed.
         run: |
-          for project in Archive.Desktop Archive.Cli; do
-            dotnet publish "src/$project" \
-              -c Release \
-              -r ${{ matrix.rid }} \
-              --self-contained true \
-              -p:Version=${{ needs.version.outputs.version }} \
-              -p:InformationalVersion=${{ needs.version.outputs.version }}+${{ github.sha }} \
-              -o "publish/${{ matrix.rid }}"
+          for rid in $RIDS; do
+            for project in Archive.Desktop Archive.Cli; do
+              dotnet publish "src/$project" \
+                -c Release \
+                -r "$rid" \
+                --self-contained true \
+                "-p:Version=$VERSION" \
+                "-p:InformationalVersion=$VERSION+$GITHUB_SHA" \
+                -o "publish/$rid"
+            done
           done
 
       - name: Strip native debug symbols
@@ -134,74 +142,64 @@ jobs:
         # debugging this app will use. Our own managed .pdb files stay, so a stack trace in the
         # log still has line numbers in it.
         run: |
-          find "publish/${{ matrix.rid }}" -name '*.pdb' ! -name 'Archive.*.pdb' -delete
-          du -sh "publish/${{ matrix.rid }}"
+          find publish -name '*.pdb' ! -name 'Archive.*.pdb' -delete
+          du -sh publish/*
 
       - name: Archive (zip)
-        if: matrix.archive == 'zip'
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path "publish/${{ matrix.rid }}/*" -DestinationPath "ahistory-${{ needs.version.outputs.version }}-${{ matrix.rid }}.zip"
+        run: Compress-Archive -Path "publish/win-x64/*" -DestinationPath "ahistory-$env:VERSION-win-x64.zip"
 
       - name: Archive (tar)
-        if: matrix.archive == 'tar'
+        if: runner.os != 'Windows'
         shell: bash
         # tar, not zip, so the executable bit survives — a zip would hand Linux and macOS users a
         # file they have to chmod before it runs.
-        run: tar -czf "ahistory-${{ needs.version.outputs.version }}-${{ matrix.rid }}.tar.gz" -C "publish/${{ matrix.rid }}" .
+        run: |
+          for rid in $RIDS; do
+            tar -czf "ahistory-$VERSION-$rid.tar.gz" -C "publish/$rid" .
+          done
 
-      - uses: actions/upload-artifact@v5
-        with:
-          name: ahistory-${{ needs.version.outputs.version }}-${{ matrix.rid }}
-          path: ahistory-${{ needs.version.outputs.version }}-${{ matrix.rid }}.*
-          if-no-files-found: error
+      - name: Add to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # Whichever platform is ready first creates the release, so one never exists with nothing in
+        # it. Two can get here together; the second is refused and finds the first one's.
+        run: |
+          {
+            if [ -f "docs/releases/$VERSION.md" ]; then
+              cat "docs/releases/$VERSION.md"
+              printf '\n---\n\n'
+            fi
+            sed "s/@VERSION@/$VERSION/g" docs/releases/downloads.md
+          } > notes.md
 
-  release:
-    name: release
-    needs: [version, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+          FLAGS=""
+          if [ "$PRERELEASE" = "true" ]; then
+            FLAGS="--prerelease"
+          fi
 
-    steps:
-      - uses: actions/download-artifact@v5
-        with:
-          path: artifacts
-          merge-multiple: true
+          for attempt in 1 2 3; do
+            if gh release view "v$VERSION" > /dev/null 2>&1; then
+              break
+            fi
 
-      - name: Publish the release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.version.outputs.version }}
-          name: ahistory ${{ needs.version.outputs.version }}
-          # A real release, tagged from the release branch.
-          draft: false
-          # A version with a suffix — 0.2.0-beta.1 — is marked as a pre-release automatically.
-          prerelease: ${{ needs.version.outputs.prerelease }}
-          files: artifacts/*
-          body: |
-            Standalone builds of ahistory ${{ needs.version.outputs.version }}. No .NET
-            installation is required.
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "ahistory $VERSION" \
+              --notes-file notes.md $FLAGS && break
 
-            | Platform | Download |
-            |---|---|
-            | Windows | `ahistory-${{ needs.version.outputs.version }}-win-x64.zip` |
-            | Linux | `ahistory-${{ needs.version.outputs.version }}-linux-x64.tar.gz` |
-            | macOS (Apple silicon) | `ahistory-${{ needs.version.outputs.version }}-osx-arm64.tar.gz` |
-            | macOS (Intel) | `ahistory-${{ needs.version.outputs.version }}-osx-x64.tar.gz` |
+            sleep 5
+          done
 
-            **These builds are unsigned.** Windows SmartScreen will warn, and macOS will refuse to
-            open them until you allow it in System Settings → Privacy & Security. Signing needs
-            certificates this project does not have.
+          gh release upload "v$VERSION" "ahistory-$VERSION-"* --clobber
 
-            Run `Archive.Desktop` for the app, or `Archive.Cli` for the command line.
-            Your archive is a `.db` file plus a media folder beside it; nothing leaves your machine.
-
-  # Last, and separate: if Docker Hub is down or its token has run out, the release is out anyway and
-  # the Docker workflow can be run by hand for the same version.
   docker:
     name: docker
-    needs: [version, release]
+    needs: version
     uses: ./.github/workflows/docker.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      # The commit, and not the tag: no platform may have created that yet.
+      ref: ${{ github.sha }}
     secrets: inherit

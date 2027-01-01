@@ -3,8 +3,9 @@ name: Docker
 # Publishes the web version to Docker Hub, as <DOCKERHUB_USERNAME>/ahistory, and keeps the page there
 # in step with the README.
 #
-# release.yml calls this once a release exists, so nothing is pushed that was not tested. Run it by
-# hand for a version released before this workflow, or to refresh the page.
+# release.yml calls this next to the desktop builds, without waiting for them, so the tests run here
+# as well: nothing is pushed that was not tested. Run it by hand for a version that is already
+# released, or to refresh the page.
 #
 # Secrets: DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN, a Docker Hub access token with read, write and
 # delete. Docker Hub asks for all three to change a description; pushing alone needs less.
@@ -12,6 +13,10 @@ on:
   workflow_call:
     inputs:
       version:
+        type: string
+        required: true
+      ref:
+        description: 'What to build'
         type: string
         required: true
   workflow_dispatch:
@@ -41,29 +46,40 @@ jobs:
             exit 1
           fi
 
-      # The README comes from the branch this runs on, and the code from the release's tag: an older
+      # Run by hand, the README comes from the branch and the code from the release's tag: an older
       # version can then be published without also bringing back an older page.
       - uses: actions/checkout@v5
 
       - uses: actions/checkout@v5
         with:
-          ref: refs/tags/v${{ inputs.version }}
+          ref: ${{ inputs.ref || format('refs/tags/v{0}', inputs.version) }}
           path: source
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: source/global.json
+
+      - name: Test
+        working-directory: source
+        env:
+          NuGetPackageSourceCredentials_allm: Username=${{ github.actor }};Password=${{ github.token }}
+        run: dotnet test Ahistory.slnx -c Release --filter "Category!=Perf"
 
       - name: Choose the tags
         id: tags
         env:
           GH_TOKEN: ${{ github.token }}
-        # "latest" follows GitHub's own latest release, which is never a pre-release, so publishing an
-        # old version again does not move it back.
+        # "latest" only ever moves forward: not for a pre-release, and not when an older version is
+        # published again. GitHub's latest may still be the version before this one.
         run: |
           IMAGE="$DOCKERHUB_USERNAME/ahistory"
-          LATEST="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          RELEASED="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)"
+          NEWEST="$(printf '%s\n%s\n' "$VERSION" "$(echo "$RELEASED" | sed 's/^v//')" | sort -V | tail -n 1)"
 
           {
             echo "tags<<END"
             echo "$IMAGE:$VERSION"
-            if [ "$LATEST" = "v$VERSION" ]; then
+            if [ "$NEWEST" = "$VERSION" ] && ! echo "$VERSION" | grep -q -- "-"; then
               echo "$IMAGE:latest"
             fi
             echo "END"

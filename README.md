@@ -384,13 +384,16 @@ Pushing a `release/x.y.z` branch builds standalone packages for Windows, Linux a
 publishes a GitHub release named after the version, and tags it `vx.y.z`. A version with a suffix
 — `0.2.0-beta.1` — is marked a pre-release automatically. Pushing to `main` never releases.
 
-The web version then goes to Docker Hub as `jncchds/ahistory`, and the page there is filled from the
+The web version goes to Docker Hub as `jncchds/ahistory`, and the page there is filled from the
 parts of this file between the `docker-hub` comments. It needs two repository secrets:
 `DOCKERHUB_USERNAME`, and `DOCKERHUB_TOKEN`, an access token with read, write and delete. The Docker
 workflow can also be run by hand for a version that is already released.
 
-The tag is what answers "what shipped as 0.1.0", because a branch keeps moving. Nothing is
-packaged until the tests pass on all three platforms, so a release that exists was green.
+The tag is what answers "what shipped as 0.1.0", because a branch keeps moving. Each platform, and
+the Docker image, is tested, packaged and published on its own: nothing is packaged until the tests
+pass on that platform, and one that fails or finds no machine does not hold back the others. A release
+can therefore be missing a platform for a while; re-running the failed job adds it. What is new in a
+version goes in `docs/releases/<version>.md` before its branch is pushed.
 
 Builds are self-contained and untrimmed (EF Core reflection does not survive trimming), around
 115 MB per platform, and **unsigned**: Windows SmartScreen will warn and macOS will refuse to open
