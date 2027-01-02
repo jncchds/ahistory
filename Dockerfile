@@ -23,12 +23,17 @@ RUN --mount=type=secret,id=github_token,required=true \
     dotnet publish src/Archive.Web -c Release -a $TARGETARCH --no-self-contained \
         -p:UseAppHost=false -p:Version=$VERSION -o /app
 
+# Made here and copied, because a RUN below would execute the other platform's programs in an emulator.
+RUN mkdir -p /volumes/data /volumes/config /volumes/imports
+
+# Nothing but COPY and settings from here on, so no platform is ever emulated.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app ./
 
-# Made here so that a new volume belongs to the account the app runs as, and not to root.
-RUN mkdir -p /data /config /imports && chown $APP_UID /data /config
+# Here before they are mounted, so that a new volume belongs to the account the app runs as, and not
+# to root.
+COPY --from=build --chown=$APP_UID /volumes/ /
 
 # /data    the save and its media: the archive. Back this up.
 # /config  the password's cookie keys, AI and account settings, the Telegram session, logs.
