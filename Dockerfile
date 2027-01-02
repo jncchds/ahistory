@@ -15,8 +15,10 @@ COPY src/ src/
 # Allm comes from GitHub Packages, which needs a login. The token is a build secret: it exists for
 # this one command and is in no layer. Restore and publish are one step because the packages are in a
 # cache mount, and a cached restore without its packages would be a build that cannot be repeated.
+# Locked, because x64 and ARM64 build at the same time and NuGet's own locks do not reach across
+# containers: one restore would move files the other was still unpacking.
 RUN --mount=type=secret,id=github_token,required=true \
-    --mount=type=cache,target=/root/.nuget/packages \
+    --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     NuGetPackageSourceCredentials_allm="Username=token;Password=$(cat /run/secrets/github_token)" \
     dotnet publish src/Archive.Web -c Release -a $TARGETARCH --no-self-contained \
         -p:UseAppHost=false -p:Version=$VERSION -o /app

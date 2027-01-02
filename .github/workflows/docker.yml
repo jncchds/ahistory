@@ -46,8 +46,9 @@ jobs:
             exit 1
           fi
 
-      # Run by hand, the README comes from the branch and the code from the release's tag: an older
-      # version can then be published without also bringing back an older page.
+      # Run by hand, the README and the Dockerfile come from the branch and the code from the release's
+      # tag: an older
+      # version can then be published without also bringing back an older page or a mistake.
       - uses: actions/checkout@v5
 
       - uses: actions/checkout@v5
@@ -114,6 +115,9 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: source
+          # From the branch, like the README: a mistake in it can be put right for a version that is
+          # already tagged.
+          file: Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
